@@ -28,8 +28,8 @@ export function TurnTimerFuse({
   const lastTickSecRef = useRef<number>(-1);
 
   useEffect(() => {
+    lastTickSecRef.current = -1;
     if (!deadline) {
-      lastTickSecRef.current = -1;
       return;
     }
 
@@ -74,25 +74,40 @@ export function TurnTimerFuse({
         ? "bg-emerald-400"
         : "bg-[#C49A52]";
 
+  const shellTone = isCritical
+    ? "border-rose-400/55 bg-rose-950/80"
+    : isLocalTurn
+      ? "border-emerald-400/35 bg-[#0F171A]/88"
+      : "border-white/15 bg-[#10141C]/88";
+
   return (
-    <div className="pointer-events-none flex w-full max-w-xs flex-col gap-1 rounded-xl border border-white/15 bg-[#10141C]/88 px-3 py-1.5 shadow-xl backdrop-blur-md">
-      <div className="flex items-center justify-between text-[10px] font-bold">
+    <div
+      role="timer"
+      aria-live="off"
+      className={[
+        "pointer-events-none flex w-full max-w-[220px] flex-col gap-1 rounded-xl border px-2.5 py-1 shadow-xl backdrop-blur-md transition-colors sm:max-w-xs sm:px-3 sm:py-1.5",
+        shellTone
+      ].join(" ")}
+    >
+      <div className="flex items-center justify-between gap-2 text-[10px] font-bold">
         <span
           className={[
-            "inline-flex items-center gap-1 uppercase tracking-wider",
+            "inline-flex min-w-0 items-center gap-1 truncate uppercase tracking-wider",
             isCritical
-              ? "text-rose-300"
+              ? "text-rose-200"
               : isLocalTurn
                 ? "text-emerald-300"
                 : "text-neutral-300"
           ].join(" ")}
         >
-          <Clock className="h-3 w-3" />
-          {isLocalTurn ? "Your Clock" : `${activePlayerName}'s Clock`}
+          <Clock className="h-3 w-3 shrink-0" />
+          <span className="truncate">
+            {isLocalTurn ? "Your Clock" : `${activePlayerName}'s Clock`}
+          </span>
         </span>
         <span
           className={[
-            "font-mono font-black",
+            "shrink-0 font-mono font-black",
             isCritical ? "animate-pulse text-rose-300" : "text-[#E6C987]"
           ].join(" ")}
         >

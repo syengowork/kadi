@@ -8,9 +8,12 @@ import {
 } from "@kadi/game-engine";
 import {
   BookOpen,
+  Box,
+  Layers,
   Lock,
+  LogOut,
   RotateCcw,
-  Settings2,
+  Settings,
   SlidersHorizontal,
   Volume2,
   VolumeX,
@@ -35,16 +38,20 @@ export interface ArenaTopHudProps {
   readonly isIntroPlaying: boolean;
   readonly accentColor: string;
   readonly use3DRenderer: boolean;
+  readonly webglAvailable?: boolean;
   readonly targetFov: number;
   readonly muted: boolean;
+  readonly settingsOpen?: boolean;
   readonly onZoomIn: () => void;
   readonly onResetFov: () => void;
   readonly onZoomOut: () => void;
   readonly onOpenRules: () => void;
   readonly onToggleMute: () => void;
-  readonly onOpenSetup: () => void;
-  readonly onRematch: () => void;
+  readonly onToggleRenderer?: () => void;
+  readonly onOpenSetup?: () => void;
+  readonly onRematch?: () => void;
   readonly onToggleSettings: () => void;
+  readonly onLeaveRoom?: () => void;
 }
 
 export function ArenaTopHud({
@@ -57,16 +64,20 @@ export function ArenaTopHud({
   isIntroPlaying,
   accentColor,
   use3DRenderer,
+  webglAvailable = true,
   targetFov,
   muted,
+  settingsOpen = false,
   onZoomIn,
   onResetFov,
   onZoomOut,
   onOpenRules,
   onToggleMute,
+  onToggleRenderer,
   onOpenSetup,
   onRematch,
-  onToggleSettings
+  onToggleSettings,
+  onLeaveRoom
 }: ArenaTopHudProps) {
   const { isCompactLandscape } = useArenaViewport();
 
@@ -76,10 +87,10 @@ export function ArenaTopHud({
   const topMeta = getSpecialCardMeta(topDiscard);
 
   const iconBtnClass = isCompactLandscape
-    ? "flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-white/15 bg-[#12151B]/85 text-neutral-200 backdrop-blur-md hover:border-[#C49A52]/60"
-    : "flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-white/15 bg-[#12151B]/85 text-neutral-200 backdrop-blur-md hover:border-[#C49A52]/60 md:h-9 md:w-9";
+    ? "flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-white/15 bg-[#12151B]/85 text-neutral-200 backdrop-blur-md transition hover:border-[#C49A52]/60"
+    : "flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-white/15 bg-[#12151B]/85 text-neutral-200 backdrop-blur-md transition hover:border-[#C49A52]/60 md:h-9 md:w-9";
 
-  const iconSize = isCompactLandscape ? "h-3.5 w-3.5" : "h-3.5 w-3.5 md:h-4 md:w-4";
+  const iconSize = "h-3.5 w-3.5 md:h-4 md:w-4";
 
   const statusPill = (
     <div
@@ -178,6 +189,7 @@ export function ArenaTopHud({
         </div>
       )}
 
+      {/* 1. Table Rules */}
       <button
         type="button"
         title="Table Rules & Shortcuts (?)"
@@ -191,8 +203,10 @@ export function ArenaTopHud({
         <BookOpen className={iconSize} />
       </button>
 
+      {/* 2. Audio Mute */}
       <button
         type="button"
+        title={muted ? "Unmute sound" : "Mute sound"}
         aria-label={muted ? "Unmute sound" : "Mute sound"}
         onClick={onToggleMute}
         className={iconBtnClass}
@@ -204,34 +218,88 @@ export function ArenaTopHud({
         )}
       </button>
 
-      <button
-        type="button"
-        title="Table Setup"
-        aria-label="Open pre-match table setup"
-        onClick={onOpenSetup}
-        className={iconBtnClass}
-      >
-        <SlidersHorizontal className={`${iconSize} text-[#E6C987]`} />
-      </button>
+      {/* 3. Quick 3D <-> 2D Renderer Toggle */}
+      {onToggleRenderer && webglAvailable && (
+        <button
+          type="button"
+          title={use3DRenderer ? "Switch to 2D Table" : "Switch to 3D Arena"}
+          aria-label={use3DRenderer ? "Switch to 2D Table" : "Switch to 3D Arena"}
+          onClick={onToggleRenderer}
+          className={[
+            iconBtnClass,
+            "border-sky-400/35 text-sky-300 hover:border-sky-400"
+          ].join(" ")}
+        >
+          {use3DRenderer ? (
+            <Layers className={iconSize} />
+          ) : (
+            <Box className={iconSize} />
+          )}
+        </button>
+      )}
 
-      <button
-        type="button"
-        title="Deal Rematch"
-        aria-label="Deal rematch"
-        onClick={onRematch}
-        className={iconBtnClass}
-      >
-        <RotateCcw className={`${iconSize} text-[#E6C987]`} />
-      </button>
+      {/* 4. Solo Table Setup (only rendered when available) */}
+      {onOpenSetup && (
+        <button
+          type="button"
+          title="Table Setup & House Rules"
+          aria-label="Open pre-match table setup"
+          onClick={onOpenSetup}
+          className={iconBtnClass}
+        >
+          <SlidersHorizontal className={`${iconSize} text-[#E6C987]`} />
+        </button>
+      )}
 
+      {/* 5. Rematch (Solo always; Online only for host when round over) */}
+      {onRematch && (
+        <button
+          type="button"
+          title="Deal Rematch"
+          aria-label="Deal rematch"
+          onClick={onRematch}
+          className={iconBtnClass}
+        >
+          <RotateCcw className={`${iconSize} text-[#E6C987]`} />
+        </button>
+      )}
+
+      {/* 6. Settings Gear (Graphics, Camera, Hologram, Skin, Diagnostics) */}
       <button
         type="button"
-        aria-label="Settings and diagnostics"
+        title="Arena Settings (Graphics, Camera, Hologram & Skin)"
+        aria-label="Open arena settings"
+        aria-expanded={settingsOpen}
         onClick={onToggleSettings}
-        className={iconBtnClass}
+        className={[
+          iconBtnClass,
+          settingsOpen
+            ? "border-[#E6C987] bg-[#C49A52]/25 text-[#E6C987] ring-1 ring-[#E6C987]/50"
+            : "text-[#E6C987]"
+        ].join(" ")}
       >
-        <Settings2 className={`${iconSize} text-[#E6C987]`} />
+        <Settings
+          className={`${iconSize} transition-transform duration-300 ${
+            settingsOpen ? "rotate-90" : ""
+          }`}
+        />
       </button>
+
+      {/* 7. Exit / Leave Table (Rose Door icon — opens confirmation dialog) */}
+      {onLeaveRoom && (
+        <button
+          type="button"
+          title="Exit / Leave Table"
+          aria-label="Exit or leave table"
+          onClick={onLeaveRoom}
+          className={[
+            iconBtnClass,
+            "border-rose-500/45 bg-rose-950/55 text-rose-300 hover:border-rose-400 hover:bg-rose-900/70 hover:text-rose-100"
+          ].join(" ")}
+        >
+          <LogOut className={iconSize} />
+        </button>
+      )}
     </div>
   );
 
@@ -251,6 +319,7 @@ export function ArenaTopHud({
             className={[
               "flex shrink-0 items-center gap-1.5 rounded-xl border shadow-lg backdrop-blur-md transition md:gap-2 md:rounded-2xl",
               isCompactLandscape ? "px-2 py-0.5" : "px-2 py-1 md:px-2.5 md:py-1.5",
+              !opp.isConnected ? "opacity-60" : "",
               isTurn
                 ? "border-emerald-400/80 bg-[#123B32]/88 ring-1 ring-emerald-400/40 md:ring-2"
                 : "border-white/15 bg-[#12151B]/82"
@@ -286,7 +355,7 @@ export function ArenaTopHud({
                 <span className="md:hidden">· {opp.cardCount}</span>
                 <span className="hidden md:inline">
                   {opp.cardCount} {opp.cardCount === 1 ? "card" : "cards"}
-                  {isTurn && !isIntroPlaying ? " · …" : ""}
+                  {!opp.isConnected ? " · offline" : isTurn && !isIntroPlaying ? " · …" : ""}
                 </span>
               </span>
             </div>
@@ -296,7 +365,6 @@ export function ArenaTopHud({
     </div>
   ) : null;
 
-  // Compact Mobile Landscape: single sleek top row with zero wasted vertical height
   if (isCompactLandscape) {
     return (
       <header className="pointer-events-none relative z-20 flex w-full items-center justify-between gap-2 px-2.5 pt-1.5 pb-1">
@@ -307,8 +375,6 @@ export function ArenaTopHud({
     );
   }
 
-  // Mobile Portrait (< md): clean 2-row layout (Row 1: Status + Controls | Row 2: Horizontal Opponent Strip)
-  // Desktop (>= md): classic 3-column layout (Left Status | Center Opponents | Right Controls)
   return (
     <header className="pointer-events-none relative z-20 flex w-full flex-col gap-1.5 px-2.5 pt-2 pb-1 md:flex-row md:items-start md:justify-between md:gap-2 md:p-4">
       <div className="flex w-full items-center justify-between gap-2 md:contents">
@@ -319,7 +385,6 @@ export function ArenaTopHud({
         {controlsCluster}
       </div>
 
-      {/* Horizontal single-row opponent strip on mobile portrait (replaces tall vertical stack) */}
       {opponentStrip && <div className="w-full md:hidden">{opponentStrip}</div>}
     </header>
   );

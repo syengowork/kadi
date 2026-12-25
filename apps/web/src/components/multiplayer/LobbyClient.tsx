@@ -13,7 +13,9 @@ import {
 } from "@kadi/shared";
 import {
   ArrowRight,
+  BookOpen,
   Bot,
+  ClipboardPaste,
   Globe,
   Lock,
   Plus,
@@ -27,6 +29,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { CharacterSelector } from "@/components/characters/CharacterSelector";
+import { DynamicRulesModal } from "@/components/table/DynamicRulesModal";
 import { useArenaPreferences } from "@/hooks/useArenaPreferences";
 import { audioDirector } from "@/lib/audio-director";
 import {
@@ -37,6 +40,7 @@ import {
   saveStoredNickname,
   storePendingRoomCreate
 } from "@/lib/colyseus-client";
+import { ResumeRoomBanner } from "./ResumeRoomBanner";
 
 const PRESET_ORDER: readonly GameModePresetId[] = [
   "NAIROBI_STREET",
@@ -60,10 +64,6 @@ const PUBLIC_ROOMS_POLL_MS = 10_000;
 
 type ServerHealthState = "CHECKING" | "ONLINE" | "OFFLINE";
 
-/**
- * Extracts a 6-character invite code from direct input, hyphenated codes, or a pasted
- * full `/room/XXXXXX` invite URL.
- */
 function extractInviteCode(raw: string): string {
   const urlMatch = raw.match(/\/room\/([A-Za-z0-9]{6})(?:[/?#\s]|$)/i);
   if (urlMatch?.[1]) {
@@ -82,6 +82,14 @@ function formatPresetName(preset: string): string {
   return preset === "CUSTOM" ? "Custom Rules" : preset;
 }
 
+function buildServerOfflineMessage(serverUrl: string): string {
+  const isLocal =
+    serverUrl.includes("localhost") || serverUrl.includes("127.0.0.1");
+  return isLocal
+    ? `Multiplayer server offline (${serverUrl}) — start it with \`npm run dev:server\`.`
+    : "Multiplayer server is waking up or temporarily unreachable — tap Refresh in a few seconds.";
+}
+
 export function LobbyClient() {
   const router = useRouter();
   const { prefs, updatePrefs } = useArenaPreferences();
@@ -94,13 +102,14 @@ export function LobbyClient() {
     () => prefs.startingPolicy
   );
   const [turnDurationMs, setTurnDurationMs] = useState<number>(25_000);
-  const [fillWithBots, setFillWithBots] = useState<boolean>(false);
+  const [fillWithBots, setFillWithBots] = useState<boolean>(true);
 
   const [inviteCodeInput, setInviteCodeInput] = useState<string>("");
   const [publicRooms, setPublicRooms] = useState<readonly ResolvedInviteRoom[]>([]);
   const [loadingRooms, setLoadingRooms] = useState<boolean>(true);
   const [serverStatus, setServerStatus] = useState<ServerHealthState>("CHECKING");
   const [isNavigating, setIsNavigating] = useState<boolean>(false);
+  const [showRulesModal, setShowRulesModal] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const nicknameInputRef = useRef<HTMLInputElement | null>(null);
@@ -119,14 +128,12 @@ export function LobbyClient() {
       setPublicRooms(list);
       setServerStatus("ONLINE");
       setErrorMsg((prev) =>
-        prev?.startsWith("Multiplayer server offline") ? null : prev
+        prev?.startsWith("Multiplayer server") ? null : prev
       );
     } catch {
       if (requestSeqRef.current !== reqId) return;
       setServerStatus("OFFLINE");
-      setErrorMsg(
-        `Multiplayer server offline (${serverUrl}) — start it with \`npm run dev:server\`.`
-      );
+      setErrorMsg(buildServerOfflineMessage(serverUrl));
     } finally {
       if (requestSeqRef.current === reqId) {
         setLoadingRooms(false);
@@ -134,7 +141,7 @@ export function LobbyClient() {
     }
   }, [serverUrl]);
 
-  // Initial load + background poll every 10s while tab is visible (no synchronous setState in effect)
+  // Initial load + background poll every 10s while tab is visible + bfcache navigation reset
   useEffect(() => {
     let active = true;
 
@@ -148,21 +155,24 @@ export function LobbyClient() {
           setPublicRooms(list);
           setServerStatus("ONLINE");
           setErrorMsg((prev) =>
-            prev?.startsWith("Multiplayer server offline") ? null : prev
+            prev?.startsWith("Multiplayer server") ? null : prev
           );
         })
         .catch(() => {
           if (!active || requestSeqRef.current !== reqId) return;
           setServerStatus("OFFLINE");
-          setErrorMsg(
-            `Multiplayer server offline (${serverUrl}) — start it with \`npm run dev:server\`.`
-          );
+          setErrorMsg(buildServerOfflineMessage(serverUrl));
         })
         .finally(() => {
           if (active && requestSeqRef.current === reqId) {
             setLoadingRooms(false);
           }
         });
+    };
+
+    const handlePageShow = () => {
+      setIsNavigating(false);
+      load();
     };
 
     load();
@@ -172,9 +182,12 @@ export function LobbyClient() {
       }
     }, PUBLIC_ROOMS_POLL_MS);
 
+    window.addEventListener("pageshow", handlePageShow);
+
     return () => {
       active = false;
       window.clearInterval(interval);
+      window.removeEventListener("pageshow", handlePageShow);
     };
   }, [serverUrl]);
 
@@ -241,9 +254,31 @@ export function LobbyClient() {
     router.push(`/room/${parsed.data}`);
   };
 
+  const handlePasteInvite = async () => {
+    if (typeof navigator === "undefined" || !navigator.clipboard?.readText) {
+      setErrorMsg("Clipboard paste unavailable — type or paste the code directly.");
+      return;
+    }
+    try {
+      const text = await navigator.clipboard.readText();
+      const extracted = extractInviteCode(text);
+      if (extracted.length > 0) {
+        setInviteCodeInput(extracted);
+        setErrorMsg(null);
+      } else {
+        setErrorMsg("No invite code found in clipboard.");
+      }
+    } catch {
+      setErrorMsg("Clipboard permission denied — paste directly into the box.");
+    }
+  };
+
+  const botSeatPreviewCount = Math.max(0, maxPlayers - 1);
+  const activePresetMeta = GAME_MODE_PRESETS[preset];
+
   return (
-    <main className="min-h-dvh bg-[#06080D] px-4 py-8 text-[#E8E0D1]">
-      <div className="mx-auto flex max-w-5xl flex-col gap-6">
+    <main className="min-h-dvh bg-[#06080D] px-4 py-6 text-[#E8E0D1] md:py-8">
+      <div className="mx-auto flex max-w-5xl flex-col gap-5">
         {/* Top Bar */}
         <header className="flex flex-wrap items-center justify-between gap-4 rounded-3xl border border-[#C49A52]/30 bg-[#12161E]/90 p-5 shadow-xl">
           <div>
@@ -301,12 +336,27 @@ export function LobbyClient() {
           </div>
         </header>
 
+        {/* Active Seat 1-Tap Reconnect Banner */}
+        <div className="flex justify-center empty:hidden">
+          <ResumeRoomBanner />
+        </div>
+
         {errorMsg && (
           <div
             role="alert"
-            className="rounded-2xl border border-rose-500/50 bg-rose-950/70 px-4 py-2.5 text-xs font-semibold text-rose-200"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-rose-500/50 bg-rose-950/70 px-4 py-2.5 text-xs font-semibold text-rose-200"
           >
-            {errorMsg}
+            <span>{errorMsg}</span>
+            {serverStatus === "OFFLINE" && (
+              <button
+                type="button"
+                onClick={() => void refreshRooms()}
+                className="inline-flex items-center gap-1 rounded-lg border border-rose-300/40 bg-rose-500/20 px-2.5 py-1 text-[11px] font-bold text-rose-100 hover:bg-rose-500/35"
+              >
+                <RefreshCw className={`h-3 w-3 ${loadingRooms ? "animate-spin" : ""}`} />
+                Retry
+              </button>
+            )}
           </div>
         )}
 
@@ -394,9 +444,19 @@ export function LobbyClient() {
             </div>
 
             <div className="flex flex-col gap-1.5">
-              <span className="text-[10px] font-bold uppercase tracking-widest text-neutral-400">
-                Game Mode Ruleset
-              </span>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10px] font-bold uppercase tracking-widest text-neutral-400">
+                  Game Mode Ruleset
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowRulesModal(true)}
+                  className="inline-flex items-center gap-1 text-[10px] font-bold text-[#E6C987] hover:underline"
+                >
+                  <BookOpen className="h-3 w-3" />
+                  Inspect {activePresetMeta.name} Rules
+                </button>
+              </div>
               <div className="grid grid-cols-2 gap-1.5">
                 {PRESET_ORDER.map((id) => {
                   const p = GAME_MODE_PRESETS[id];
@@ -509,7 +569,9 @@ export function LobbyClient() {
                   ].join(" ")}
                 >
                   <Bot className="h-3 w-3" />
-                  Fill Bots: {fillWithBots ? "ON" : "OFF"}
+                  {fillWithBots
+                    ? `Fill Bots: ON (${botSeatPreviewCount})`
+                    : "Fill Bots: OFF"}
                 </button>
               </div>
             </div>
@@ -532,21 +594,32 @@ export function LobbyClient() {
                 2. Join by Invite Code or Link
               </h2>
               <div className="flex gap-2">
-                <input
-                  type="text"
-                  autoComplete="off"
-                  spellCheck={false}
-                  value={inviteCodeInput}
-                  onChange={(e) => {
-                    setInviteCodeInput(extractInviteCode(e.target.value));
-                    if (errorMsg) setErrorMsg(null);
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") handleJoinCode(inviteCodeInput);
-                  }}
-                  placeholder="KAD7X9 or paste link"
-                  className="flex-1 rounded-xl border border-white/15 bg-black/50 px-3.5 py-2.5 font-mono text-base font-black tracking-[0.22em] text-[#E6C987] uppercase outline-none transition placeholder:text-xs placeholder:font-medium placeholder:tracking-normal placeholder:text-neutral-500 focus:border-[#E6C987]"
-                />
+                <div className="relative flex flex-1">
+                  <input
+                    type="text"
+                    autoComplete="off"
+                    spellCheck={false}
+                    value={inviteCodeInput}
+                    onChange={(e) => {
+                      setInviteCodeInput(extractInviteCode(e.target.value));
+                      if (errorMsg) setErrorMsg(null);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") handleJoinCode(inviteCodeInput);
+                    }}
+                    placeholder="KAD7X9 or paste link"
+                    className="w-full rounded-xl border border-white/15 bg-black/50 py-2.5 pr-10 pl-3.5 font-mono text-base font-black tracking-[0.22em] text-[#E6C987] uppercase outline-none transition placeholder:text-xs placeholder:font-medium placeholder:tracking-normal placeholder:text-neutral-500 focus:border-[#E6C987]"
+                  />
+                  <button
+                    type="button"
+                    title="Paste invite code or link"
+                    aria-label="Paste invite code or link"
+                    onClick={() => void handlePasteInvite()}
+                    className="absolute top-1/2 right-2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-lg border border-white/10 bg-neutral-900/90 text-neutral-300 transition hover:border-[#E6C987] hover:text-[#E6C987]"
+                  >
+                    <ClipboardPaste className="h-3.5 w-3.5" />
+                  </button>
+                </div>
                 <button
                   type="button"
                   disabled={isNavigating || inviteCodeInput.length < 6}
@@ -558,7 +631,7 @@ export function LobbyClient() {
                 </button>
               </div>
               <p className="text-[10px] text-neutral-500">
-                Tip: Paste a full room URL or type the 6-character code and press Enter.
+                Tip: Tap Paste or drop a full room URL — we extract the 6-character code automatically.
               </p>
             </div>
 
@@ -590,45 +663,56 @@ export function LobbyClient() {
                   </p>
                   <p className="mt-1 text-[11px]">
                     {serverStatus === "OFFLINE"
-                      ? `Could not reach ${serverUrl}.`
+                      ? "Waiting for multiplayer server connection."
                       : "Create a Public or Private table on the left to start playing!"}
                   </p>
                 </div>
               ) : (
                 <div className="flex flex-col gap-2">
-                  {publicRooms.map((room) => (
-                    <div
-                      key={room.roomId}
-                      className="flex items-center justify-between rounded-2xl border border-white/10 bg-black/35 px-3.5 py-2.5"
-                    >
-                      <div className="leading-tight">
-                        <p className="font-bold text-white">
-                          {room.metadata.hostNickname}&apos;s Table{" "}
-                          <span className="ml-1 font-mono text-[#E6C987]">
-                            {room.inviteCode}
-                          </span>
-                        </p>
-                        <p className="mt-0.5 text-[10px] text-neutral-400">
-                          {formatPresetName(room.metadata.preset)} ·{" "}
-                          {room.metadata.playerCount}/{room.metadata.maxPlayers} players
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        disabled={isNavigating}
-                        onClick={() => handleJoinCode(room.inviteCode)}
-                        className="rounded-xl bg-[#C49A52]/20 px-3 py-1.5 font-bold text-[#E6C987] transition hover:bg-[#C49A52] hover:text-neutral-950 disabled:opacity-45"
+                  {publicRooms.map((room) => {
+                    const isFull = room.metadata.playerCount >= room.metadata.maxPlayers;
+                    return (
+                      <div
+                        key={room.roomId}
+                        className="flex items-center justify-between gap-2 rounded-2xl border border-white/10 bg-black/35 px-3.5 py-2.5 transition hover:border-[#C49A52]/40"
                       >
-                        Join
-                      </button>
-                    </div>
-                  ))}
+                        <div className="min-w-0 leading-tight">
+                          <p className="truncate font-bold text-white">
+                            {room.metadata.hostNickname}&apos;s Table{" "}
+                            <span className="ml-1 font-mono text-[#E6C987]">
+                              {room.inviteCode}
+                            </span>
+                          </p>
+                          <p className="mt-0.5 text-[10px] text-neutral-400">
+                            {formatPresetName(room.metadata.preset)} ·{" "}
+                            {room.metadata.playerCount}/{room.metadata.maxPlayers} seats
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={isNavigating || isFull}
+                          onClick={() => handleJoinCode(room.inviteCode)}
+                          className="shrink-0 rounded-xl bg-[#C49A52]/20 px-3 py-1.5 font-bold text-[#E6C987] transition hover:bg-[#C49A52] hover:text-neutral-950 disabled:opacity-45"
+                        >
+                          {isFull ? "Full" : "Join"}
+                        </button>
+                      </div>
+                    );
+                  })}
                 </div>
               )}
             </div>
           </section>
         </div>
       </div>
+
+      <DynamicRulesModal
+        open={showRulesModal}
+        modeLabel={activePresetMeta.name}
+        rules={activePresetMeta.rules}
+        reducedMotion={prefs.reducedMotion}
+        onClose={() => setShowRulesModal(false)}
+      />
     </main>
   );
 }

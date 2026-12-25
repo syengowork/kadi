@@ -8,6 +8,7 @@ import {
 
 const DEFAULT_SERVER_HTTP_URL = "http://localhost:2567";
 const TICKET_STORAGE_PREFIX = "kadi.mp.ticket.";
+const LATEST_TICKET_KEY = "kadi.mp.latestTicketCode";
 const PENDING_CREATE_KEY = "kadi.mp.pendingCreate";
 const PROFILE_STORAGE_KEY = "kadi.mp.profile.v1";
 
@@ -78,13 +79,13 @@ export async function fetchPublicLobbyRooms(): Promise<
 
 export function saveReconnectionTicket(ticket: ReconnectionTicket): void {
   if (typeof window === "undefined") return;
+  const code = ticket.inviteCode.trim().toUpperCase();
+  const payload = JSON.stringify(ticket);
   try {
-    window.sessionStorage.setItem(
-      `${TICKET_STORAGE_PREFIX}${ticket.inviteCode.toUpperCase()}`,
-      JSON.stringify(ticket)
-    );
+    window.localStorage.setItem(`${TICKET_STORAGE_PREFIX}${code}`, payload);
+    window.localStorage.setItem(LATEST_TICKET_KEY, code);
   } catch {
-    // Ignore storage restrictions
+    // Ignore storage quota / privacy restrictions
   }
 }
 
@@ -92,15 +93,20 @@ export function loadReconnectionTicket(
   inviteCode: string
 ): ReconnectionTicket | null {
   if (typeof window === "undefined") return null;
+  const code = inviteCode.trim().toUpperCase();
   try {
-    const raw = window.sessionStorage.getItem(
-      `${TICKET_STORAGE_PREFIX}${inviteCode.trim().toUpperCase()}`
-    );
+    const raw =
+      window.localStorage.getItem(`${TICKET_STORAGE_PREFIX}${code}`) ??
+      window.sessionStorage.getItem(`${TICKET_STORAGE_PREFIX}${code}`);
     if (!raw) return null;
+
     const parsed = ReconnectionTicketSchema.safeParse(JSON.parse(raw));
-    if (!parsed.success) return null;
+    if (!parsed.success) {
+      clearReconnectionTicket(code);
+      return null;
+    }
     if (Date.now() > parsed.data.expiresAtMs) {
-      clearReconnectionTicket(inviteCode);
+      clearReconnectionTicket(code);
       return null;
     }
     return parsed.data;
@@ -109,12 +115,26 @@ export function loadReconnectionTicket(
   }
 }
 
+export function loadLatestReconnectionTicket(): ReconnectionTicket | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const latestCode = window.localStorage.getItem(LATEST_TICKET_KEY);
+    if (!latestCode) return null;
+    return loadReconnectionTicket(latestCode);
+  } catch {
+    return null;
+  }
+}
+
 export function clearReconnectionTicket(inviteCode: string): void {
   if (typeof window === "undefined") return;
+  const code = inviteCode.trim().toUpperCase();
   try {
-    window.sessionStorage.removeItem(
-      `${TICKET_STORAGE_PREFIX}${inviteCode.trim().toUpperCase()}`
-    );
+    window.localStorage.removeItem(`${TICKET_STORAGE_PREFIX}${code}`);
+    window.sessionStorage.removeItem(`${TICKET_STORAGE_PREFIX}${code}`);
+    if (window.localStorage.getItem(LATEST_TICKET_KEY) === code) {
+      window.localStorage.removeItem(LATEST_TICKET_KEY);
+    }
   } catch {
     // Ignore storage restrictions
   }

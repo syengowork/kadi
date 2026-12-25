@@ -10,6 +10,7 @@ import {
 import type { InternalGameState } from "../state/types";
 
 export const MATCH_TRACE_SCHEMA_VERSION = 1;
+const STANDARD_DECK_CARD_COUNT = 54;
 
 export interface MatchTracePlayerSummary {
   readonly id: string;
@@ -44,6 +45,81 @@ export interface MatchTrace {
 export interface RecordingRandomHandle {
   readonly source: RandomSource;
   readonly drainRolls: () => readonly number[];
+  readonly peekRolls: () => readonly number[];
+}
+
+interface ReplayRandomHandle {
+  readonly source: RandomSource;
+  readonly remainingCount: () => number;
+}
+
+interface CryptoLike {
+  readonly getRandomValues?: (array: Uint32Array) => Uint32Array;
+}
+
+function generateMatchTraceId(): string {
+  const ts = Date.now().toString(36);
+  const cryptoObj = (globalThis as { readonly crypto?: CryptoLike }).crypto;
+  if (cryptoObj && typeof cryptoObj.getRandomValues === "function") {
+    const buf = new Uint32Array(1);
+    cryptoObj.getRandomValues(buf);
+    const suffix = (buf[0]! % 1_679_616).toString(36).padStart(4, "0");
+    return `kadi-${ts}-${suffix}`;
+  }
+  const fallback = Math.floor(Math.random() * 1_679_616)
+    .toString(36)
+    .padStart(4, "0");
+  return `kadi-${ts}-${fallback}`;
+}
+
+function createTrackedReplayRandomSource(
+  rolls: readonly number[]
+): ReplayRandomHandle {
+  let cursor = 0;
+  return {
+    source: {
+      int(maxExclusive: number): number {
+        const value = rolls[cursor];
+        cursor += 1;
+        if (
+          value === undefined ||
+          !Number.isInteger(value) ||
+          value < 0 ||
+          value >= maxExclusive
+        ) {
+          throw new RangeError(
+            `Replay random stream mismatch at index ${cursor - 1}: expected [0, ${maxExclusive - 1}], got ${String(value)}.`
+          );
+        }
+        return value;
+      }
+    },
+    remainingCount(): number {
+      return Math.max(0, rolls.length - cursor);
+    }
+  };
+}
+
+function verifyDeckConservation(state: InternalGameState): string | null {
+  const seen = new Set<string>();
+  const allCards = [
+    ...state.drawPile,
+    ...state.discardPile,
+    ...state.players.flatMap((p) => p.hand)
+  ];
+
+  for (const card of allCards) {
+    if (seen.has(card.id)) {
+      return `Duplicate card "${card.id}" detected during trace replay.`;
+    }
+    seen.add(card.id);
+  }
+
+  if (seen.size !== STANDARD_DECK_CARD_COUNT) {
+    return `Card conservation violated: expected ${STANDARD_DECK_CARD_COUNT} unique cards, found ${seen.size}.`;
+  }
+
+  return null;
 }
 
 /**
@@ -64,39 +140,24 @@ export function createRecordingRandomSource(
     },
     drainRolls(): readonly number[] {
       return rolls.splice(0, rolls.length);
+    },
+    peekRolls(): readonly number[] {
+      return rolls.slice();
     }
   };
 }
 
 export function createReplayRandomSource(rolls: readonly number[]): RandomSource {
-  let cursor = 0;
-  return {
-    int(maxExclusive: number): number {
-      const value = rolls[cursor];
-      cursor += 1;
-      if (value === undefined || !Number.isInteger(value) || value < 0 || value >= maxExclusive) {
-        throw new RangeError(
-          `Replay random stream mismatch at index ${cursor - 1}: expected [0, ${maxExclusive - 1}], got ${String(value)}.`
-        );
-      }
-      return value;
-    }
-  };
+  return createTrackedReplayRandomSource(rolls).source;
 }
 
 export function createMatchTrace(
   initialState: InternalGameState,
   matchId?: string
 ): MatchTrace {
-  const resolvedId =
-    matchId ??
-    `kadi-${Date.now().toString(36)}-${Math.floor(Math.random() * 1e6)
-      .toString(36)
-      .padStart(4, "0")}`;
-
   return {
     schemaVersion: MATCH_TRACE_SCHEMA_VERSION,
-    matchId: resolvedId,
+    matchId: matchId ?? generateMatchTraceId(),
     createdAt: new Date().toISOString(),
     engineVersion: ENGINE_VERSION,
     rulesetVersion: RULESET_VERSION,
@@ -120,6 +181,7 @@ export function appendMatchTraceEntry(
       ...trace.entries,
       {
         ...entry,
+        randomRolls: entry.randomRolls.slice(),
         index: trace.entries.length
       }
     ]
@@ -139,18 +201,36 @@ export type MatchTraceReplayResult =
     };
 
 /**
- * Replays every recorded action from `trace.initialState` and verifies exact revision
- * and domain-event parity at every single step.
+ * Replays every recorded action from `trace.initialState` and verifies exact revision,
+ * random-roll consumption, domain-event parity, and 54-card conservation at every step.
  */
 export function replayMatchTrace(trace: MatchTrace): MatchTraceReplayResult {
+  if (trace.schemaVersion !== MATCH_TRACE_SCHEMA_VERSION) {
+    return {
+      ok: false,
+      failedAtIndex: -1,
+      reason: `Unsupported trace schemaVersion ${String(trace.schemaVersion)} (expected ${MATCH_TRACE_SCHEMA_VERSION}).`
+    };
+  }
+
   let current = trace.initialState;
+  const initialConservationError = verifyDeckConservation(current);
+  if (initialConservationError !== null) {
+    return {
+      ok: false,
+      failedAtIndex: -1,
+      reason: initialConservationError
+    };
+  }
 
   for (let i = 0; i < trace.entries.length; i += 1) {
     const entry = trace.entries[i]!;
-    const randomOption =
+    const replayHandle =
       entry.randomRolls.length > 0
-        ? { random: createReplayRandomSource(entry.randomRolls) }
-        : undefined;
+        ? createTrackedReplayRandomSource(entry.randomRolls)
+        : null;
+    const randomOption =
+      replayHandle !== null ? { random: replayHandle.source } : undefined;
 
     let result: ReturnType<typeof applyAction>;
     try {
@@ -168,6 +248,14 @@ export function replayMatchTrace(trace: MatchTrace): MatchTraceReplayResult {
         ok: false,
         failedAtIndex: i,
         reason: `Action rejected on replay (${result.code}): ${result.message}`
+      };
+    }
+
+    if (replayHandle !== null && replayHandle.remainingCount() > 0) {
+      return {
+        ok: false,
+        failedAtIndex: i,
+        reason: `Random roll drift: ${replayHandle.remainingCount()} recorded roll(s) were not consumed.`
       };
     }
 
@@ -190,6 +278,15 @@ export function replayMatchTrace(trace: MatchTrace): MatchTraceReplayResult {
     current = result.state;
   }
 
+  const finalConservationError = verifyDeckConservation(current);
+  if (finalConservationError !== null) {
+    return {
+      ok: false,
+      failedAtIndex: trace.entries.length - 1,
+      reason: finalConservationError
+    };
+  }
+
   return {
     ok: true,
     finalState: current,
@@ -199,4 +296,28 @@ export function replayMatchTrace(trace: MatchTrace): MatchTraceReplayResult {
 
 export function serializeMatchTrace(trace: MatchTrace): string {
   return JSON.stringify(trace, null, 2);
+}
+
+export function deserializeMatchTrace(raw: string): MatchTrace {
+  const parsed: unknown = JSON.parse(raw);
+  if (typeof parsed !== "object" || parsed === null) {
+    throw new Error("Invalid match trace payload: expected a JSON object.");
+  }
+
+  const record = parsed as Record<string, unknown>;
+  if (record.schemaVersion !== MATCH_TRACE_SCHEMA_VERSION) {
+    throw new Error(
+      `Unsupported match trace schemaVersion "${String(record.schemaVersion)}".`
+    );
+  }
+  if (
+    typeof record.matchId !== "string" ||
+    typeof record.initialState !== "object" ||
+    record.initialState === null ||
+    !Array.isArray(record.entries)
+  ) {
+    throw new Error("Invalid match trace payload: missing required trace fields.");
+  }
+
+  return parsed as MatchTrace;
 }

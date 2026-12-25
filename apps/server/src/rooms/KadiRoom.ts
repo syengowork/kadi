@@ -142,17 +142,18 @@ export class KadiRoom extends Room<{ state: PublicGameSchema; metadata: RoomMeta
       throw new Error("Match has already started. Use a reconnection token to rejoin.");
     }
 
-    const humanSeatCount = this.seats.filter((s) => !s.isBot).length;
+    const humanSeatCount = this.seats.filter(
+      (s) => !s.isBot && s.connectionStatus !== "LEFT"
+    ).length;
     if (humanSeatCount >= this.maxClients) {
       throw new Error("Room is full.");
     }
 
-    // Host creating the room joins before knowing the generated inviteCode;
-    // all subsequent joiners in PRIVATE rooms must present the matching code.
+    const providedCode = joinOptions.inviteCode?.trim().toUpperCase();
     if (
       this.visibility === "PRIVATE" &&
       this.hostHasJoined &&
-      joinOptions.inviteCode !== this.inviteCode
+      providedCode !== this.inviteCode
     ) {
       throw new Error("Invalid room invite code.");
     }
@@ -175,6 +176,12 @@ export class KadiRoom extends Room<{ state: PublicGameSchema; metadata: RoomMeta
       return;
     }
 
+    // If bots currently occupy open slots, displace the last bot so the human takes its seat
+    const lastBotIdx = this.findLastBotIndex();
+    if (lastBotIdx !== -1 && this.seats.length >= this.maxClients) {
+      this.seats.splice(lastBotIdx, 1);
+    }
+
     const playerId = generatePlayerId();
     const isHost = !this.seats.some((s) => !s.isBot && s.isHost);
     if (isHost) {
@@ -194,11 +201,19 @@ export class KadiRoom extends Room<{ state: PublicGameSchema; metadata: RoomMeta
       sessionId: client.sessionId
     };
 
-    this.seats.push(seat);
-    this.reindexSeats();
+    // Place human seats cleanly ahead of bot seats in lobby ordering
+    const firstBotIdx = this.seats.findIndex((s) => s.isBot);
+    if (firstBotIdx === -1) {
+      this.seats.push(seat);
+    } else {
+      this.seats.splice(firstBotIdx, 0, seat);
+    }
+
     this.sessionToPlayerId.set(client.sessionId, playerId);
     this.playerIdToClient.set(playerId, client);
 
+    this.reconcileLobbyBotSeats();
+    this.dedupeBotSkinsAgainstHumans();
     this.sendSessionWelcome(client, playerId);
     this.syncRoomMetadata(false);
     this.broadcastLobbyState();
@@ -220,13 +235,49 @@ export class KadiRoom extends Room<{ state: PublicGameSchema; metadata: RoomMeta
 
     this.playerIdToClient.delete(playerId);
 
-    // During LOBBY, remove leaving seat cleanly and transfer host if needed
+    // LOBBY: consented leave removes seat immediately; accidental drop/app-switch gets 60s grace
     if (this.lifecycle === "LOBBY") {
-      this.removeLobbySeat(playerId, client.sessionId);
+      if (consented) {
+        this.removeLobbySeat(playerId, client.sessionId);
+        return;
+      }
+
+      seat.connectionStatus = "DISCONNECTED";
+      this.syncRoomMetadata(false);
+      this.broadcastLobbyState();
+
+      try {
+        const reconnectedClient = await this.allowReconnection(
+          client,
+          RECONNECT_GRACE_SECONDS
+        );
+        if (this.getLifecycle() === "CLOSED") return;
+        this.sessionToPlayerId.delete(client.sessionId);
+        this.sessionToPlayerId.set(reconnectedClient.sessionId, playerId);
+        seat.sessionId = reconnectedClient.sessionId;
+        this.handleRejoinedClient(reconnectedClient, playerId);
+      } catch {
+        const phase = this.getLifecycle();
+        if (phase === "CLOSED") return;
+        if (phase === "LOBBY") {
+          this.removeLobbySeat(playerId, client.sessionId);
+        } else {
+          this.finalizeSeatDeparture(seat, client.sessionId);
+        }
+      }
       return;
     }
 
-    // Active match or Round Over: mark disconnected first
+    // Active match or Round Over
+    if (consented) {
+      if (this.gameState !== null) {
+        this.gameState = updatePlayerConnection(this.gameState, playerId, false);
+        this.broadcastPublicSync();
+      }
+      this.finalizeSeatDeparture(seat, client.sessionId);
+      return;
+    }
+
     seat.connectionStatus = "DISCONNECTED";
     if (this.gameState !== null) {
       this.gameState = updatePlayerConnection(this.gameState, playerId, false);
@@ -234,17 +285,12 @@ export class KadiRoom extends Room<{ state: PublicGameSchema; metadata: RoomMeta
     }
     this.broadcastLobbyState();
 
-    if (consented) {
-      this.finalizeSeatDeparture(seat, client.sessionId);
-      return;
-    }
-
     try {
       const reconnectedClient = await this.allowReconnection(
         client,
         RECONNECT_GRACE_SECONDS
       );
-      if (this.lifecycle === "CLOSED") {
+      if (this.getLifecycle() === "CLOSED") {
         return;
       }
       this.sessionToPlayerId.delete(client.sessionId);
@@ -252,7 +298,7 @@ export class KadiRoom extends Room<{ state: PublicGameSchema; metadata: RoomMeta
       seat.sessionId = reconnectedClient.sessionId;
       this.handleRejoinedClient(reconnectedClient, playerId);
     } catch {
-      if (this.lifecycle === "CLOSED") {
+      if (this.getLifecycle() === "CLOSED") {
         return;
       }
       this.finalizeSeatDeparture(seat, client.sessionId);
@@ -312,13 +358,39 @@ export class KadiRoom extends Room<{ state: PublicGameSchema; metadata: RoomMeta
     this.onMessage(CLIENT_MESSAGE.UPDATE_PROFILE, (client, raw) => {
       const seat = this.resolveSeatForClient(client);
       if (!seat) return;
+      if (!this.rateLimiter.allow(`${client.sessionId}:profile`, 8, 10_000)) {
+        this.sendRoomError(client, "RATE_LIMITED", "Too many profile changes — slow down.");
+        return;
+      }
       const parsed = guardClientMessage(CLIENT_MESSAGE.UPDATE_PROFILE, raw);
       if (!parsed.ok) {
         this.sendRoomError(client, parsed.error.code, parsed.error.message);
         return;
       }
-      if (parsed.data.nickname !== undefined) seat.nickname = parsed.data.nickname;
-      if (parsed.data.skinId !== undefined) seat.skinId = parsed.data.skinId;
+
+      let nicknameChanged = false;
+      if (parsed.data.nickname !== undefined && parsed.data.nickname !== seat.nickname) {
+        seat.nickname = parsed.data.nickname;
+        nicknameChanged = true;
+      }
+      if (parsed.data.skinId !== undefined) {
+        seat.skinId = parsed.data.skinId;
+        if (this.lifecycle === "LOBBY") {
+          this.dedupeBotSkinsAgainstHumans();
+        }
+      }
+
+      // Keep active match public player views synced if a player edits their name mid-match
+      if (nicknameChanged && this.gameState !== null) {
+        this.gameState = {
+          ...this.gameState,
+          players: this.gameState.players.map((p) =>
+            p.id === seat.playerId ? { ...p, nickname: seat.nickname } : p
+          )
+        };
+        this.broadcastPublicSync();
+      }
+
       this.syncRoomMetadata(false);
       this.broadcastLobbyState();
     });
@@ -362,11 +434,10 @@ export class KadiRoom extends Room<{ state: PublicGameSchema; metadata: RoomMeta
         const activeHumanCount = this.seats.filter(
           (s) => !s.isBot && s.connectionStatus !== "LEFT"
         ).length;
-        const clampedMax = Math.min(
+        this.maxClients = Math.min(
           MAX_ROOM_PLAYERS,
           Math.max(MIN_ROOM_PLAYERS, activeHumanCount, cfg.maxPlayers)
         );
-        this.maxClients = clampedMax;
       }
       if (cfg.preset !== undefined && cfg.preset !== "CUSTOM") {
         this.preset = cfg.preset;
@@ -381,6 +452,11 @@ export class KadiRoom extends Room<{ state: PublicGameSchema; metadata: RoomMeta
       if (cfg.startingPolicy !== undefined) this.startingPolicy = cfg.startingPolicy;
       if (cfg.turnDurationMs !== undefined) this.turnDurationMs = cfg.turnDurationMs;
       if (cfg.fillWithBots !== undefined) this.fillWithBots = cfg.fillWithBots;
+
+      if (this.lifecycle === "LOBBY") {
+        this.reconcileLobbyBotSeats();
+        this.dedupeBotSkinsAgainstHumans();
+      }
 
       this.syncRoomMetadata(false);
       this.broadcastLobbyState();
@@ -460,18 +536,110 @@ export class KadiRoom extends Room<{ state: PublicGameSchema; metadata: RoomMeta
   }
 
   // ---------------------------------------------------------------------------
+  // Live Lobby Bot Seat Reconciliation
+  // ---------------------------------------------------------------------------
+  private findLastBotIndex(): number {
+    for (let i = this.seats.length - 1; i >= 0; i -= 1) {
+      if (this.seats[i]?.isBot) return i;
+    }
+    return -1;
+  }
+
+  /**
+   * Keeps bot character seats synced live inside the lobby whenever `fillWithBots`
+   * is enabled and at least one live human is seated, preserving existing bots'
+   * identities/wins and trimming cleanly when real friends join or `maxPlayers` shrinks.
+   */
+  private reconcileLobbyBotSeats(): void {
+    const targetSeats = Math.max(
+      MIN_ROOM_PLAYERS,
+      Math.min(MAX_ROOM_PLAYERS, this.maxClients)
+    );
+
+    if (!this.fillWithBots || !this.hasAnyLiveHuman()) {
+      for (let i = this.seats.length - 1; i >= 0; i -= 1) {
+        if (this.seats[i]?.isBot) {
+          this.seats.splice(i, 1);
+        }
+      }
+      this.reindexSeats();
+      return;
+    }
+
+    // Trim excess bots if total seats exceed maxPlayers
+    while (this.seats.length > targetSeats) {
+      const botIdx = this.findLastBotIndex();
+      if (botIdx === -1) break;
+      this.seats.splice(botIdx, 1);
+    }
+
+    // Fill open spaces with distinct bot characters + skins
+    let cursor = 0;
+    while (this.seats.length < targetSeats) {
+      const usedNames = new Set(this.seats.map((s) => s.nickname));
+      const usedSkins = new Set(this.seats.map((s) => s.skinId));
+
+      const nickname =
+        BOT_NAMES.find((name) => !usedNames.has(name)) ??
+        `Bot #${this.seats.length + 1}`;
+      const skin =
+        CHARACTER_SKIN_IDS.find((id) => !usedSkins.has(id)) ??
+        CHARACTER_SKIN_IDS[(this.seats.length + cursor) % CHARACTER_SKIN_IDS.length]!;
+
+      this.seats.push({
+        playerId: generatePlayerId(),
+        seatIndex: this.seats.length,
+        nickname,
+        skinId: skin,
+        isHost: false,
+        isReady: true,
+        isBot: true,
+        connectionStatus: "CONNECTED",
+        wins: 0,
+        sessionId: null
+      });
+      cursor += 1;
+    }
+
+    this.reindexSeats();
+  }
+
+  /**
+   * Reassigns any bot whose skin matches a human player's chosen skin whenever an
+   * unused skin is available, keeping table avatars visually distinct.
+   */
+  private dedupeBotSkinsAgainstHumans(): void {
+    const humanSkins = new Set(
+      this.seats.filter((s) => !s.isBot).map((s) => s.skinId)
+    );
+    const takenSkins = new Set(humanSkins);
+
+    for (const seat of this.seats) {
+      if (!seat.isBot) continue;
+      if (takenSkins.has(seat.skinId)) {
+        const freeSkin = CHARACTER_SKIN_IDS.find((id) => !takenSkins.has(id));
+        if (freeSkin) {
+          seat.skinId = freeSkin;
+        }
+      }
+      takenSkins.add(seat.skinId);
+    }
+  }
+
+  // ---------------------------------------------------------------------------
   // Authoritative Round Start & Action Execution
   // ---------------------------------------------------------------------------
   private startRound(requestingClient: Client): void {
-    // Strip stale bots and permanently departed humans before dealing a fresh round
+    // Strip permanently departed humans before dealing a fresh round
     for (let i = this.seats.length - 1; i >= 0; i -= 1) {
-      const seat = this.seats[i];
-      if (seat && (seat.isBot || seat.connectionStatus === "LEFT")) {
+      if (this.seats[i]?.connectionStatus === "LEFT") {
         this.seats.splice(i, 1);
       }
     }
 
-    const activeHumans = this.seats.filter((s) => s.connectionStatus === "CONNECTED");
+    const activeHumans = this.seats.filter(
+      (s) => !s.isBot && s.connectionStatus === "CONNECTED"
+    );
     if (activeHumans.length === 0) {
       this.sendRoomError(
         requestingClient,
@@ -481,29 +649,10 @@ export class KadiRoom extends Room<{ state: PublicGameSchema; metadata: RoomMeta
       return;
     }
 
-    if (this.fillWithBots) {
-      const targetSeats = Math.max(MIN_ROOM_PLAYERS, Math.min(MAX_ROOM_PLAYERS, this.maxClients));
-      let botIdx = 0;
-      while (this.seats.length < targetSeats) {
-        const usedSkins = new Set(this.seats.map((s) => s.skinId));
-        const skin =
-          CHARACTER_SKIN_IDS.find((id) => !usedSkins.has(id)) ??
-          CHARACTER_SKIN_IDS[botIdx % CHARACTER_SKIN_IDS.length]!;
-        this.seats.push({
-          playerId: generatePlayerId(),
-          seatIndex: this.seats.length,
-          nickname: BOT_NAMES[botIdx % BOT_NAMES.length]!,
-          skinId: skin,
-          isHost: false,
-          isReady: true,
-          isBot: true,
-          connectionStatus: "CONNECTED",
-          wins: 0,
-          sessionId: null
-        });
-        botIdx += 1;
-      }
-    } else if (activeHumans.length < MIN_ROOM_PLAYERS) {
+    this.reconcileLobbyBotSeats();
+    this.dedupeBotSkinsAgainstHumans();
+
+    if (!this.fillWithBots && activeHumans.length < MIN_ROOM_PLAYERS) {
       this.sendRoomError(
         requestingClient,
         "NOT_ENOUGH_PLAYERS",
@@ -512,10 +661,19 @@ export class KadiRoom extends Room<{ state: PublicGameSchema; metadata: RoomMeta
       return;
     }
 
+    if (this.seats.length < MIN_ROOM_PLAYERS) {
+      this.sendRoomError(
+        requestingClient,
+        "NOT_ENOUGH_PLAYERS",
+        `Need at least ${MIN_ROOM_PLAYERS} seated players to start.`
+      );
+      return;
+    }
+
     this.reindexSeats();
     this.clearTimers();
 
-    const freshState = createGame({
+    let freshState = createGame({
       players: this.seats.map((s) => ({ id: s.playerId, nickname: s.nickname })),
       random: this.cryptoRandom,
       startingPlayerPolicy: this.startingPolicy,
@@ -524,11 +682,17 @@ export class KadiRoom extends Room<{ state: PublicGameSchema; metadata: RoomMeta
       rules: this.rules
     });
 
+    // Reflect any human seat currently inside its 60s reconnection grace window
+    for (const seat of this.seats) {
+      if (!seat.isBot && seat.connectionStatus !== "CONNECTED") {
+        freshState = updatePlayerConnection(freshState, seat.playerId, false);
+      }
+    }
+
     this.previousStartingPlayerIndex = freshState.currentPlayerIndex;
     this.gameState = freshState;
     this.lifecycle = "IN_PROGRESS";
 
-    // Lock matchmaking to new strangers while preserving allowReconnection() for seated players
     void this.lock().catch(() => {});
 
     this.armTurnDeadline();
@@ -722,12 +886,20 @@ export class KadiRoom extends Room<{ state: PublicGameSchema; metadata: RoomMeta
   }
 
   private handleTurnTimeout(expectedPlayerId: string, expectedRevision: number): void {
+    this.turnTimer = null;
+
     if (
       this.gameState === null ||
       this.lifecycle !== "IN_PROGRESS" ||
       this.gameState.revision !== expectedRevision
     ) {
       return;
+    }
+
+    // Cancel any queued bot move before committing an authoritative timeout action
+    if (this.botTimer !== null) {
+      clearTimeout(this.botTimer);
+      this.botTimer = null;
     }
 
     const autoAction: GameAction =
@@ -796,6 +968,7 @@ export class KadiRoom extends Room<{ state: PublicGameSchema; metadata: RoomMeta
     if (!seat) return;
 
     seat.connectionStatus = "CONNECTED";
+    seat.sessionId = client.sessionId;
     this.playerIdToClient.set(playerId, client);
 
     if (this.gameState !== null) {
@@ -803,6 +976,7 @@ export class KadiRoom extends Room<{ state: PublicGameSchema; metadata: RoomMeta
     }
 
     this.sendSessionWelcome(client, playerId);
+    this.syncRoomMetadata(false);
     this.broadcastLobbyState();
     if (this.gameState !== null) {
       this.broadcastPublicSync();
@@ -828,7 +1002,6 @@ export class KadiRoom extends Room<{ state: PublicGameSchema; metadata: RoomMeta
       return;
     }
 
-    // If the departing player was currently holding the turn, shorten the fuse cleanly
     if (
       this.lifecycle === "IN_PROGRESS" &&
       this.turnDeadline?.turnPlayerId === seat.playerId
@@ -844,7 +1017,8 @@ export class KadiRoom extends Room<{ state: PublicGameSchema; metadata: RoomMeta
       if (removed) {
         this.transferHostIfNeeded(removed);
       }
-      this.reindexSeats();
+      this.reconcileLobbyBotSeats();
+      this.dedupeBotSkinsAgainstHumans();
     }
     this.sessionToPlayerId.delete(sessionId);
     this.rateLimiter.clearPrefix(sessionId);
@@ -858,16 +1032,26 @@ export class KadiRoom extends Room<{ state: PublicGameSchema; metadata: RoomMeta
 
     const nextHost =
       this.seats.find(
-        (s) => !s.isBot && s.playerId !== departedSeat.playerId && s.connectionStatus === "CONNECTED"
+        (s) =>
+          !s.isBot &&
+          s.playerId !== departedSeat.playerId &&
+          s.connectionStatus === "CONNECTED"
       ) ??
       this.seats.find(
-        (s) => !s.isBot && s.playerId !== departedSeat.playerId && s.connectionStatus === "DISCONNECTED"
+        (s) =>
+          !s.isBot &&
+          s.playerId !== departedSeat.playerId &&
+          s.connectionStatus === "DISCONNECTED"
       );
 
     if (nextHost) {
       nextHost.isHost = true;
       nextHost.isReady = true;
     }
+  }
+
+  private getLifecycle(): RoomLifecyclePhase {
+    return this.lifecycle;
   }
 
   private hasAnyLiveHuman(): boolean {
@@ -960,14 +1144,19 @@ export class KadiRoom extends Room<{ state: PublicGameSchema; metadata: RoomMeta
 
   private syncRoomMetadata(initial: boolean): void {
     const host = this.seats.find((s) => s.isHost) ?? this.seats[0];
-    const activeSeatCount = this.seats.filter((s) => s.connectionStatus !== "LEFT").length;
+    // During LOBBY report human seat count so bot-filled public rooms remain open to friends
+    const listedPlayerCount =
+      this.lifecycle === "LOBBY"
+        ? this.seats.filter((s) => !s.isBot && s.connectionStatus !== "LEFT").length
+        : this.seats.filter((s) => s.connectionStatus !== "LEFT").length;
+
     const meta: RoomMetadata = {
       inviteCode: this.inviteCode,
       hostNickname: host?.nickname ?? "Host",
       preset: this.preset,
       visibility: this.visibility,
       lifecycle: this.lifecycle,
-      playerCount: activeSeatCount,
+      playerCount: listedPlayerCount,
       maxPlayers: this.maxClients,
       startingPolicy: this.startingPolicy,
       protocolVersion: PROTOCOL_VERSION,

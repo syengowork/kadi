@@ -6,6 +6,10 @@ import { type MutableRefObject, useEffect, useRef } from "react";
 import * as THREE from "three";
 import { resetCardTextureCacheForContextRestore } from "@/lib/card-texture-cache";
 
+const WARMUP_SECONDS = 4.0;
+const LOW_FPS_FRAME_TIME_MS = 50; // <20 FPS sustained
+const CONSECUTIVE_SLOW_WINDOWS = 6; // 3 full seconds of sustained low FPS
+
 export interface RenderPerfStats {
   readonly fps: number;
   readonly frameTimeMs: number;
@@ -78,6 +82,7 @@ export interface ArenaWebGLGuardProps {
   readonly onContextLost: () => void;
   readonly onContextRestored: () => void;
   readonly onStatsUpdate: (stats: RenderPerfStats) => void;
+  /** Fires once after sustained low FPS on High Graphics so the UI can ask the player whether to switch to Low-FX. */
   readonly onAutoDowngradeQuality: () => void;
 }
 
@@ -94,8 +99,9 @@ export function ArenaWebGLGuard({
 
   const frameCountRef = useRef<number>(0);
   const accumSecRef = useRef<number>(0);
+  const warmupElapsedRef = useRef<number>(0);
   const slowWindowsRef = useRef<number>(0);
-  const didAutoDowngradeRef = useRef<boolean>(false);
+  const didNotifyLowFpsRef = useRef<boolean>(false);
   const loseExtRef = useRef<WEBGL_lose_context | null>(null);
 
   const onContextLostRef = useRef(onContextLost);
@@ -124,8 +130,16 @@ export function ArenaWebGLGuard({
       onContextRestoredRef.current();
     };
 
+    const handleVisibilityChange = () => {
+      // Reset sampling accumulators after backgrounding so tab switches never cause false low-FPS alerts
+      frameCountRef.current = 0;
+      accumSecRef.current = 0;
+      slowWindowsRef.current = 0;
+    };
+
     canvas.addEventListener("webglcontextlost", handleLost, false);
     canvas.addEventListener("webglcontextrestored", handleRestored, false);
+    document.addEventListener("visibilitychange", handleVisibilityChange);
 
     contextActionsRef.current = {
       simulateLoseContext: () => {
@@ -148,12 +162,14 @@ export function ArenaWebGLGuard({
     return () => {
       canvas.removeEventListener("webglcontextlost", handleLost, false);
       canvas.removeEventListener("webglcontextrestored", handleRestored, false);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
       contextActionsRef.current = null;
     };
   }, [gl, contextActionsRef]);
 
   useFrame((_, delta) => {
     const dt = Math.min(delta, 0.25);
+    warmupElapsedRef.current += dt;
     frameCountRef.current += 1;
     accumSecRef.current += dt;
 
@@ -171,14 +187,15 @@ export function ArenaWebGLGuard({
 
     if (
       highQuality &&
-      !didAutoDowngradeRef.current &&
+      warmupElapsedRef.current >= WARMUP_SECONDS &&
+      !didNotifyLowFpsRef.current &&
       typeof document !== "undefined" &&
       document.visibilityState === "visible"
     ) {
-      if (frameTimeMs > 45) {
+      if (frameTimeMs > LOW_FPS_FRAME_TIME_MS) {
         slowWindowsRef.current += 1;
-        if (slowWindowsRef.current >= 5) {
-          didAutoDowngradeRef.current = true;
+        if (slowWindowsRef.current >= CONSECUTIVE_SLOW_WINDOWS) {
+          didNotifyLowFpsRef.current = true;
           slowWindowsRef.current = 0;
           onAutoDowngradeRef.current();
         }
@@ -202,7 +219,9 @@ export function ArenaWebGLGuard({
     const rawCalls = gl.info.render.calls;
     const rawTris = gl.info.render.triangles;
     const measured =
-      rawCalls <= 2 ? measureVisibleSceneGeometry(scene) : { drawCalls: rawCalls, triangles: rawTris };
+      rawCalls <= 2
+        ? measureVisibleSceneGeometry(scene)
+        : { drawCalls: rawCalls, triangles: rawTris };
 
     onStatsUpdateRef.current({
       fps,
@@ -222,6 +241,7 @@ export interface PerfStatsHUDProps {
   readonly stats: RenderPerfStats | null;
   readonly highQuality: boolean;
   readonly activeAnimations: number;
+  readonly onToggleQuality?: () => void;
   readonly onSimulateContextLoss: () => void;
   readonly onSwitchTo2D: () => void;
 }
@@ -230,6 +250,7 @@ export function PerfStatsHUD({
   stats,
   highQuality,
   activeAnimations,
+  onToggleQuality,
   onSimulateContextLoss,
   onSwitchTo2D
 }: PerfStatsHUDProps) {
@@ -249,9 +270,20 @@ export function PerfStatsHUD({
           <Activity className="h-3.5 w-3.5" />
           3D PERF MONITOR
         </span>
-        <span className="rounded bg-white/10 px-1.5 py-0.5 text-[9px] font-bold text-[#E6C987]">
-          {highQuality ? "HIGH" : "LOW-FX"}
-        </span>
+        {onToggleQuality ? (
+          <button
+            type="button"
+            title="Toggle High / Low-FX Graphics"
+            onClick={onToggleQuality}
+            className="rounded border border-[#E6C987]/35 bg-white/10 px-1.5 py-0.5 text-[9px] font-bold text-[#E6C987] transition hover:bg-[#C49A52]/25"
+          >
+            {highQuality ? "HIGH" : "LOW-FX"}
+          </button>
+        ) : (
+          <span className="rounded bg-white/10 px-1.5 py-0.5 text-[9px] font-bold text-[#E6C987]">
+            {highQuality ? "HIGH" : "LOW-FX"}
+          </span>
+        )}
       </div>
 
       {stats === null ? (

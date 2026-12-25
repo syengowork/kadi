@@ -31,6 +31,11 @@ import {
   saveReconnectionTicket
 } from "@/lib/colyseus-client";
 
+const ACTIVE_SESSION_TTL_MS = 2 * 60 * 60 * 1000;
+const DISCONNECT_GRACE_TTL_MS = RECONNECT_GRACE_SECONDS * 1000;
+const CONSENTED_CLOSE_CODE = 4000;
+const IN_FLIGHT_ACTION_TTL_MS = 2_500;
+
 export type MultiplayerConnectionStatus =
   | "IDLE"
   | "CONNECTING"
@@ -51,6 +56,8 @@ export interface UseMultiplayerRoomCallbacks {
   readonly onSessionWelcome?: (msg: SessionWelcomeMessage) => void;
 }
 
+type TicketBase = Omit<ReconnectionTicket, "expiresAtMs">;
+
 export function useMultiplayerRoom(callbacks: UseMultiplayerRoomCallbacks = {}) {
   const [status, setStatus] = useState<MultiplayerConnectionStatus>("IDLE");
   const [connectionError, setConnectionError] = useState<string | null>(null);
@@ -64,6 +71,13 @@ export function useMultiplayerRoom(callbacks: UseMultiplayerRoomCallbacks = {}) 
   const roomRef = useRef<Room | null>(null);
   const actionSeqRef = useRef<number>(1);
   const callbacksRef = useRef(callbacks);
+  const ticketBaseRef = useRef<TicketBase | null>(null);
+  const isPermanentLeaveRef = useRef<boolean>(false);
+  const publicRevisionRef = useRef<number | undefined>(undefined);
+  const inFlightActionRef = useRef<{
+    readonly revision: number;
+    readonly sentAtMs: number;
+  } | null>(null);
   const subscribersRef = useRef<Set<(event: MultiplayerLiveEvent) => void>>(
     new Set()
   );
@@ -71,6 +85,19 @@ export function useMultiplayerRoom(callbacks: UseMultiplayerRoomCallbacks = {}) 
   useEffect(() => {
     callbacksRef.current = callbacks;
   }, [callbacks]);
+
+  const persistTicketWithTtl = useCallback((ttlMs: number, tokenOverride?: string) => {
+    const base = ticketBaseRef.current;
+    if (!base || isPermanentLeaveRef.current) return;
+    const nextBase: TicketBase = tokenOverride
+      ? { ...base, reconnectionToken: tokenOverride }
+      : base;
+    ticketBaseRef.current = nextBase;
+    saveReconnectionTicket({
+      ...nextBase,
+      expiresAtMs: Date.now() + ttlMs
+    });
+  }, []);
 
   const emitLiveEvent = useCallback((event: MultiplayerLiveEvent) => {
     for (const listener of subscribersRef.current) {
@@ -92,9 +119,36 @@ export function useMultiplayerRoom(callbacks: UseMultiplayerRoomCallbacks = {}) 
     setServerClockOffsetMs(serverNowMs - Date.now());
   }, []);
 
+  const advanceRevision = useCallback((nextRevision: number) => {
+    if (
+      nextRevision === 0 ||
+      publicRevisionRef.current === undefined ||
+      nextRevision > publicRevisionRef.current
+    ) {
+      publicRevisionRef.current = nextRevision;
+    }
+    inFlightActionRef.current = null;
+  }, []);
+
+  const claimGameplaySubmission = (rev: number): boolean => {
+    const now = Date.now();
+    const existing = inFlightActionRef.current;
+    if (
+      existing !== null &&
+      existing.revision === rev &&
+      now - existing.sentAtMs < IN_FLIGHT_ACTION_TTL_MS
+    ) {
+      return false;
+    }
+    inFlightActionRef.current = { revision: rev, sentAtMs: now };
+    return true;
+  };
+
   const attachRoomListeners = useCallback(
     (room: Room) => {
       roomRef.current = room;
+      isPermanentLeaveRef.current = false;
+      inFlightActionRef.current = null;
 
       room.onMessage(SERVER_MESSAGE.SESSION_WELCOME, (raw: unknown) => {
         const parsed = parseServerPayload(SERVER_MESSAGE.SESSION_WELCOME, raw);
@@ -103,13 +157,13 @@ export function useMultiplayerRoom(callbacks: UseMultiplayerRoomCallbacks = {}) 
         setWelcome(data);
         syncClockOffset(data.serverNowMs);
 
-        saveReconnectionTicket({
+        ticketBaseRef.current = {
           roomId: data.roomId,
           inviteCode: data.inviteCode,
           playerId: data.playerId,
-          reconnectionToken: room.reconnectionToken || data.reconnectionToken,
-          expiresAtMs: Date.now() + (RECONNECT_GRACE_SECONDS + 30) * 1000
-        });
+          reconnectionToken: room.reconnectionToken || data.reconnectionToken
+        };
+        persistTicketWithTtl(ACTIVE_SESSION_TTL_MS);
 
         callbacksRef.current.onSessionWelcome?.(data);
       });
@@ -124,6 +178,7 @@ export function useMultiplayerRoom(callbacks: UseMultiplayerRoomCallbacks = {}) 
       room.onMessage(SERVER_MESSAGE.PUBLIC_STATE_SYNC, (raw: unknown) => {
         const parsed = parseServerPayload(SERVER_MESSAGE.PUBLIC_STATE_SYNC, raw);
         if (!parsed.success) return;
+        advanceRevision(parsed.data.publicView.revision);
         setPublicSync(parsed.data);
         setTurnDeadline(parsed.data.turnDeadline);
         syncClockOffset(parsed.data.serverNowMs);
@@ -146,13 +201,33 @@ export function useMultiplayerRoom(callbacks: UseMultiplayerRoomCallbacks = {}) 
       room.onMessage(SERVER_MESSAGE.ACTION_ACK, (raw: unknown) => {
         const parsed = parseServerPayload(SERVER_MESSAGE.ACTION_ACK, raw);
         if (!parsed.success) return;
+        inFlightActionRef.current = null;
+
         if (parsed.data.status === "REJECTED") {
+          if (parsed.data.errorCode === "STALE_REVISION") {
+            if (
+              publicRevisionRef.current === undefined ||
+              parsed.data.currentRevision > publicRevisionRef.current
+            ) {
+              publicRevisionRef.current = parsed.data.currentRevision;
+            }
+            room.send(CLIENT_MESSAGE.SYNC_REQUEST, {
+              lastKnownRevision: publicRevisionRef.current
+            });
+            emitLiveEvent({
+              type: "ROOM_ERROR",
+              message: "Table just updated — synced to latest turn."
+            });
+            return;
+          }
+
           callbacksRef.current.onRoomError?.(parsed.data.errorMessage);
           emitLiveEvent({
             type: "ROOM_ERROR",
             message: parsed.data.errorMessage
           });
         } else {
+          advanceRevision(parsed.data.committedRevision);
           setTurnDeadline(parsed.data.turnDeadline);
           syncClockOffset(parsed.data.serverNowMs);
         }
@@ -161,6 +236,7 @@ export function useMultiplayerRoom(callbacks: UseMultiplayerRoomCallbacks = {}) 
       room.onMessage(SERVER_MESSAGE.GAME_EVENTS, (raw: unknown) => {
         const parsed = parseServerPayload(SERVER_MESSAGE.GAME_EVENTS, raw);
         if (!parsed.success) return;
+        advanceRevision(parsed.data.committedRevision);
         setTurnDeadline(parsed.data.turnDeadline);
         syncClockOffset(parsed.data.serverNowMs);
         emitLiveEvent({ type: "GAME_EVENTS", payload: parsed.data });
@@ -169,6 +245,7 @@ export function useMultiplayerRoom(callbacks: UseMultiplayerRoomCallbacks = {}) 
       room.onMessage(SERVER_MESSAGE.TURN_TIMEOUT, (raw: unknown) => {
         const parsed = parseServerPayload(SERVER_MESSAGE.TURN_TIMEOUT, raw);
         if (!parsed.success) return;
+        advanceRevision(parsed.data.committedRevision);
         emitLiveEvent({ type: "TURN_TIMEOUT", payload: parsed.data });
       });
 
@@ -181,28 +258,49 @@ export function useMultiplayerRoom(callbacks: UseMultiplayerRoomCallbacks = {}) 
       room.onMessage(SERVER_MESSAGE.ROOM_ERROR, (raw: unknown) => {
         const parsed = parseServerPayload(SERVER_MESSAGE.ROOM_ERROR, raw);
         if (!parsed.success) return;
+        inFlightActionRef.current = null;
         callbacksRef.current.onRoomError?.(parsed.data.message);
         emitLiveEvent({ type: "ROOM_ERROR", message: parsed.data.message });
       });
 
       room.onDrop(() => {
+        inFlightActionRef.current = null;
+        persistTicketWithTtl(DISCONNECT_GRACE_TTL_MS, room.reconnectionToken || undefined);
         setStatus("RECONNECTING");
       });
 
       room.onReconnect(() => {
+        inFlightActionRef.current = null;
+        persistTicketWithTtl(ACTIVE_SESSION_TTL_MS, room.reconnectionToken || undefined);
         setStatus("CONNECTED");
         setConnectionError(null);
-        room.send(CLIENT_MESSAGE.SYNC_REQUEST, {});
+        room.send(CLIENT_MESSAGE.SYNC_REQUEST, {
+          lastKnownRevision: publicRevisionRef.current
+        });
       });
 
-      room.onLeave(() => {
+      room.onLeave((code?: number) => {
         if (roomRef.current === room) {
           roomRef.current = null;
+          inFlightActionRef.current = null;
+          if (code === CONSENTED_CLOSE_CODE || isPermanentLeaveRef.current) {
+            const base = ticketBaseRef.current;
+            if (base) {
+              clearReconnectionTicket(base.inviteCode);
+              ticketBaseRef.current = null;
+            }
+          } else {
+            persistTicketWithTtl(
+              DISCONNECT_GRACE_TTL_MS,
+              room.reconnectionToken || undefined
+            );
+          }
           setStatus("DISCONNECTED");
         }
       });
 
       room.onError((_code: number, message?: string) => {
+        inFlightActionRef.current = null;
         const msg = message ?? "Connection error.";
         callbacksRef.current.onRoomError?.(msg);
         emitLiveEvent({ type: "ROOM_ERROR", message: msg });
@@ -211,11 +309,12 @@ export function useMultiplayerRoom(callbacks: UseMultiplayerRoomCallbacks = {}) 
       setStatus("CONNECTED");
       setConnectionError(null);
     },
-    [emitLiveEvent, syncClockOffset]
+    [advanceRevision, emitLiveEvent, persistTicketWithTtl, syncClockOffset]
   );
 
   const disconnectCurrent = useCallback(async (consented: boolean) => {
     const existing = roomRef.current;
+    inFlightActionRef.current = null;
     if (!existing) return;
     roomRef.current = null;
     try {
@@ -227,7 +326,10 @@ export function useMultiplayerRoom(callbacks: UseMultiplayerRoomCallbacks = {}) 
 
   const createRoom = useCallback(
     async (options: CreateRoomOptions): Promise<boolean> => {
+      isPermanentLeaveRef.current = true;
       await disconnectCurrent(true);
+      isPermanentLeaveRef.current = false;
+      publicRevisionRef.current = undefined;
       setStatus("CONNECTING");
       setConnectionError(null);
       try {
@@ -250,7 +352,10 @@ export function useMultiplayerRoom(callbacks: UseMultiplayerRoomCallbacks = {}) 
 
   const joinByInviteCode = useCallback(
     async (inviteCode: string, options: JoinRoomOptions): Promise<boolean> => {
+      isPermanentLeaveRef.current = true;
       await disconnectCurrent(true);
+      isPermanentLeaveRef.current = false;
+      publicRevisionRef.current = undefined;
       setStatus("CONNECTING");
       setConnectionError(null);
       try {
@@ -275,26 +380,46 @@ export function useMultiplayerRoom(callbacks: UseMultiplayerRoomCallbacks = {}) 
 
   const reconnectWithTicket = useCallback(
     async (ticket: ReconnectionTicket): Promise<boolean> => {
+      isPermanentLeaveRef.current = true;
       await disconnectCurrent(true);
+      isPermanentLeaveRef.current = false;
       setStatus("RECONNECTING");
       setConnectionError(null);
       try {
         const client = createColyseusClient();
         const room = await client.reconnect(ticket.reconnectionToken);
+        ticketBaseRef.current = {
+          roomId: ticket.roomId,
+          inviteCode: ticket.inviteCode,
+          playerId: ticket.playerId,
+          reconnectionToken: room.reconnectionToken || ticket.reconnectionToken
+        };
+        persistTicketWithTtl(ACTIVE_SESSION_TTL_MS);
         attachRoomListeners(room);
-        room.send(CLIENT_MESSAGE.SYNC_REQUEST, {});
+        room.send(CLIENT_MESSAGE.SYNC_REQUEST, {
+          lastKnownRevision: publicRevisionRef.current
+        });
         return true;
       } catch {
         clearReconnectionTicket(ticket.inviteCode);
+        ticketBaseRef.current = null;
         setStatus("IDLE");
         return false;
       }
     },
-    [attachRoomListeners, disconnectCurrent]
+    [attachRoomListeners, disconnectCurrent, persistTicketWithTtl]
   );
 
+  /**
+   * Permanently leaves the room, forfeits the seat, and clears saved reconnection tickets.
+   */
   const leaveRoom = useCallback(async () => {
-    const code = welcome?.inviteCode ?? lobbyState?.inviteCode;
+    isPermanentLeaveRef.current = true;
+    const code =
+      ticketBaseRef.current?.inviteCode ??
+      welcome?.inviteCode ??
+      lobbyState?.inviteCode;
+    ticketBaseRef.current = null;
     if (code) {
       clearReconnectionTicket(code);
     }
@@ -310,15 +435,53 @@ export function useMultiplayerRoom(callbacks: UseMultiplayerRoomCallbacks = {}) 
     setStatus("DISCONNECTED");
   }, [disconnectCurrent, lobbyState?.inviteCode, welcome?.inviteCode]);
 
+  /**
+   * Temporarily steps away without forfeiting the seat.
+   * Starts the server's 60-second reconnection grace window so ResumeRoomBanner can restore it.
+   */
+  const stepAway = useCallback(async () => {
+    isPermanentLeaveRef.current = false;
+    persistTicketWithTtl(
+      DISCONNECT_GRACE_TTL_MS,
+      roomRef.current?.reconnectionToken || undefined
+    );
+    await disconnectCurrent(false);
+    setStatus("DISCONNECTED");
+  }, [disconnectCurrent, persistTicketWithTtl]);
+
+  // Stamp the 60s grace window if the browser tab refreshes, closes, or navigates away
+  useEffect(() => {
+    const handlePageHide = () => {
+      if (roomRef.current && !isPermanentLeaveRef.current) {
+        persistTicketWithTtl(
+          DISCONNECT_GRACE_TTL_MS,
+          roomRef.current.reconnectionToken || undefined
+        );
+      }
+    };
+
+    window.addEventListener("pagehide", handlePageHide);
+    return () => {
+      window.removeEventListener("pagehide", handlePageHide);
+    };
+  }, [persistTicketWithTtl]);
+
   useEffect(() => {
     return () => {
       const room = roomRef.current;
       roomRef.current = null;
+      inFlightActionRef.current = null;
       if (room) {
+        if (!isPermanentLeaveRef.current) {
+          persistTicketWithTtl(
+            DISCONNECT_GRACE_TTL_MS,
+            room.reconnectionToken || undefined
+          );
+        }
         void room.leave(false).catch(() => {});
       }
     };
-  }, []);
+  }, [persistTicketWithTtl]);
 
   const nextActionId = (prefix: string) => {
     actionSeqRef.current += 1;
@@ -328,8 +491,8 @@ export function useMultiplayerRoom(callbacks: UseMultiplayerRoomCallbacks = {}) 
   const playCards = useCallback(
     (cardIds: readonly string[], declareKadi?: boolean) => {
       const room = roomRef.current;
-      const rev = publicSync?.publicView.revision;
-      if (!room || rev === undefined) return;
+      const rev = publicRevisionRef.current;
+      if (!room || rev === undefined || !claimGameplaySubmission(rev)) return;
       room.send(CLIENT_MESSAGE.PLAY_CARDS, {
         actionId: nextActionId("play"),
         expectedRevision: rev,
@@ -337,24 +500,24 @@ export function useMultiplayerRoom(callbacks: UseMultiplayerRoomCallbacks = {}) 
         declareKadi
       });
     },
-    [publicSync?.publicView.revision]
+    []
   );
 
   const drawCard = useCallback(() => {
     const room = roomRef.current;
-    const rev = publicSync?.publicView.revision;
-    if (!room || rev === undefined) return;
+    const rev = publicRevisionRef.current;
+    if (!room || rev === undefined || !claimGameplaySubmission(rev)) return;
     room.send(CLIENT_MESSAGE.DRAW_CARD, {
       actionId: nextActionId("draw"),
       expectedRevision: rev
     });
-  }, [publicSync?.publicView.revision]);
+  }, []);
 
   const chooseSuit = useCallback(
     (suit: Suit, rank: RequestableRank | null = null) => {
       const room = roomRef.current;
-      const rev = publicSync?.publicView.revision;
-      if (!room || rev === undefined) return;
+      const rev = publicRevisionRef.current;
+      if (!room || rev === undefined || !claimGameplaySubmission(rev)) return;
       room.send(CLIENT_MESSAGE.CHOOSE_SUIT, {
         actionId: nextActionId("suit"),
         expectedRevision: rev,
@@ -362,18 +525,18 @@ export function useMultiplayerRoom(callbacks: UseMultiplayerRoomCallbacks = {}) 
         rank
       });
     },
-    [publicSync?.publicView.revision]
+    []
   );
 
   const declareKadi = useCallback(() => {
     const room = roomRef.current;
-    const rev = publicSync?.publicView.revision;
-    if (!room || rev === undefined) return;
+    const rev = publicRevisionRef.current;
+    if (!room || rev === undefined || !claimGameplaySubmission(rev)) return;
     room.send(CLIENT_MESSAGE.DECLARE_KADI, {
       actionId: nextActionId("kadi"),
       expectedRevision: rev
     });
-  }, [publicSync?.publicView.revision]);
+  }, []);
 
   const updateProfile = useCallback(
     (patch: { nickname?: string; skinId?: SharedCharacterSkinId }) => {
@@ -404,9 +567,9 @@ export function useMultiplayerRoom(callbacks: UseMultiplayerRoomCallbacks = {}) 
 
   const requestSync = useCallback(() => {
     roomRef.current?.send(CLIENT_MESSAGE.SYNC_REQUEST, {
-      lastKnownRevision: publicSync?.publicView.revision
+      lastKnownRevision: publicRevisionRef.current
     });
-  }, [publicSync?.publicView.revision]);
+  }, []);
 
   return {
     status,
@@ -422,6 +585,7 @@ export function useMultiplayerRoom(callbacks: UseMultiplayerRoomCallbacks = {}) 
     joinByInviteCode,
     reconnectWithTicket,
     leaveRoom,
+    stepAway,
     playCards,
     drawCard,
     chooseSuit,

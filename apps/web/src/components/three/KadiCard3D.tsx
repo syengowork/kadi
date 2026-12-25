@@ -3,7 +3,7 @@
 import type { Card } from "@kadi/game-engine";
 import { useGLTF } from "@react-three/drei";
 import { type ThreeEvent, useFrame } from "@react-three/fiber";
-import { useEffect, useMemo, useRef } from "react";
+import { useMemo, useRef } from "react";
 import * as THREE from "three";
 import { getSpecialCardMeta } from "@/components/cards/card-tokens";
 import {
@@ -47,8 +47,8 @@ export interface KadiCard3DProps {
 
 /**
  * Reusable 3D Kadi playing card backed by Blender's `kadi_card.glb`.
- * Binds fresh immutable THREE.Textures via `useCardFaceTexture` so played
- * card faces are always visible with zero WebGL2 dimension-mismatch glitches.
+ * Uses declarative R3F materials so textures update in place (React Compiler clean),
+ * and handles clicks at the root group with `stopPropagation()` to prevent multi-mesh double hits.
  */
 export function KadiCard3D({
   card,
@@ -92,54 +92,22 @@ export function KadiCard3D({
 
   const isPower = getSpecialCardMeta(card).isPower;
 
-  const materials = useMemo(() => {
-    const front = new THREE.MeshStandardMaterial({
-      name: "CardFront",
-      map: faceTexture,
-      roughness: isPower ? 0.3 : 0.38,
-      metalness: isPower ? 0.16 : 0.06
-    });
-
-    const back = new THREE.MeshStandardMaterial({
-      name: "CardBack",
-      map: backTexture,
-      roughness: 0.36,
-      metalness: 0.14
-    });
-
-    const edge = new THREE.MeshStandardMaterial({
-      name: "CardEdge",
-      color: new THREE.Color("#C49A52"),
-      roughness: 0.24,
-      metalness: 0.92
-    });
-
-    return { front, back, edge };
-  }, [faceTexture, backTexture, isPower]);
-
-  useEffect(() => {
-    return () => {
-      materials.front.dispose();
-      materials.back.dispose();
-      materials.edge.dispose();
-    };
-  }, [materials]);
-
   useFrame((_, delta) => {
     const group = groupRef.current;
     if (!group) return;
 
+    const clamped = Math.min(delta, 0.05);
     const targetFlip = faceDown ? Math.PI : 0;
 
     if (reducedMotion) {
       flipAngleRef.current = targetFlip;
       spinAngleRef.current = 0;
     } else {
-      const step = 1 - Math.exp(-10 * Math.min(delta, 0.05));
+      const step = 1 - Math.exp(-10 * clamped);
       flipAngleRef.current += (targetFlip - flipAngleRef.current) * step;
 
       if (autoSpin) {
-        spinAngleRef.current += delta * 0.55;
+        spinAngleRef.current += clamped * 0.55;
       } else {
         spinAngleRef.current *= 1 - step;
       }
@@ -152,32 +120,52 @@ export function KadiCard3D({
     return null;
   }
 
+  const handleGroupClick = onClick
+    ? (event: ThreeEvent<MouseEvent>) => {
+        event.stopPropagation();
+        onClick(event);
+      }
+    : undefined;
+
   return (
     <group
       ref={groupRef}
       position={[position[0], position[1], position[2]]}
       rotation={[rotation[0], rotation[1], rotation[2]]}
       scale={scale}
+      onClick={handleGroupClick}
     >
-      {primitives.map((primitive) => {
-        const material =
-          primitive.slot === "front"
-            ? materials.front
-            : primitive.slot === "back"
-              ? materials.back
-              : materials.edge;
-
-        return (
-          <mesh
-            key={primitive.key}
-            geometry={primitive.geometry}
-            material={material}
-            castShadow
-            receiveShadow
-            onClick={onClick}
-          />
-        );
-      })}
+      {primitives.map((primitive) => (
+        <mesh
+          key={primitive.key}
+          geometry={primitive.geometry}
+          castShadow
+          receiveShadow
+        >
+          {primitive.slot === "front" ? (
+            <meshStandardMaterial
+              name="CardFront"
+              map={faceTexture}
+              roughness={isPower ? 0.3 : 0.38}
+              metalness={isPower ? 0.16 : 0.06}
+            />
+          ) : primitive.slot === "back" ? (
+            <meshStandardMaterial
+              name="CardBack"
+              map={backTexture}
+              roughness={0.36}
+              metalness={0.14}
+            />
+          ) : (
+            <meshStandardMaterial
+              name="CardEdge"
+              color="#C49A52"
+              roughness={0.24}
+              metalness={0.92}
+            />
+          )}
+        </mesh>
+      ))}
     </group>
   );
 }

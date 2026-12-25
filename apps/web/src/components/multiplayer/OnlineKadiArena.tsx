@@ -25,13 +25,15 @@ import type {
   TurnDeadline
 } from "@kadi/shared";
 import { AnimatePresence, motion } from "framer-motion";
-import { WifiOff } from "lucide-react";
+import { Camera, Gauge, LogOut, PauseCircle, Smile, WifiOff } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { SUIT_THEMES } from "@/components/cards/card-tokens";
 import type { CharacterSkinId } from "@/components/characters/character-skins";
 import { ArenaBottomConsole } from "@/components/table/ArenaBottomConsole";
+import { ArenaSettingsDrawer } from "@/components/table/ArenaSettingsDrawer";
 import { ArenaStageLayer } from "@/components/table/ArenaStageLayer";
 import { ArenaTopHud } from "@/components/table/ArenaTopHud";
+import { DirectionDiagnosticHud } from "@/components/table/DirectionDiagnosticHud";
 import { DynamicRulesModal } from "@/components/table/DynamicRulesModal";
 import {
   type ActivityFeedEntry,
@@ -70,6 +72,15 @@ import {
 import { HAND_SORT_ORDER, sortPlayerHand } from "@/lib/hand-sort";
 import { TurnTimerFuse } from "./TurnTimerFuse";
 
+const MOBILE_REACTIONS: readonly ReactionEmoji[] = [
+  "😂",
+  "🔥",
+  "💀",
+  "👀",
+  "💣",
+  "👏"
+];
+
 interface ReactionBubble {
   readonly id: number;
   readonly playerId: string;
@@ -77,10 +88,6 @@ interface ReactionBubble {
   readonly emoji: string;
 }
 
-/**
- * Valid engine state template used as a schema-safe base for client-side move preview validation
- * (inherits any internal engine counters automatically while keeping the server 100% authoritative).
- */
 const BASE_VALIDATION_TEMPLATE: InternalGameState = createGame({
   players: [
     { id: "__tpl_1", nickname: "T1" },
@@ -89,10 +96,6 @@ const BASE_VALIDATION_TEMPLATE: InternalGameState = createGame({
   seed: "kadi-client-validation-template"
 });
 
-/**
- * Deduplicates discard pile cards while preserving play order (moving re-played
- * post-reshuffle cards cleanly to the top) so React keys in 3D/2D stacks never collide.
- */
 function mergeUniqueDiscards(
   previous: readonly Card[],
   incoming: readonly Card[]
@@ -178,7 +181,12 @@ export interface OnlineKadiArenaProps {
   readonly onChooseSuit: (suit: Suit, rank: RequestableRank | null) => void;
   readonly onDeclareKadi: () => void;
   readonly onSendReaction: (emoji: ReactionEmoji) => void;
+  readonly onUpdateProfile: (patch: {
+    nickname?: string;
+    skinId?: SharedCharacterSkinId;
+  }) => void;
   readonly onRequestRematch: () => void;
+  readonly onStepAwayRoom: () => void;
   readonly onLeaveRoom: () => void;
 }
 
@@ -196,7 +204,9 @@ export function OnlineKadiArena({
   onChooseSuit,
   onDeclareKadi,
   onSendReaction,
+  onUpdateProfile,
   onRequestRematch,
+  onStepAwayRoom,
   onLeaveRoom
 }: OnlineKadiArenaProps) {
   const { prefs, updatePrefs } = useArenaPreferences();
@@ -206,6 +216,7 @@ export function OnlineKadiArena({
   const [webglLost, setWebglLost] = useState<boolean>(false);
   const [canvasMountKey, setCanvasMountKey] = useState<number>(1);
   const [perfStats, setPerfStats] = useState<RenderPerfStats | null>(null);
+  const [showLowFpsPrompt, setShowLowFpsPrompt] = useState<boolean>(false);
 
   const [rawSelectedCardIds, setRawSelectedCardIds] = useState<string[]>([]);
   const [declareKadiOnPlay, setDeclareKadiOnPlay] = useState<boolean>(false);
@@ -213,7 +224,14 @@ export function OnlineKadiArena({
     () => publicSync.publicView.activeSuit
   );
   const [errorToast, setErrorToast] = useState<string | null>(null);
+
+  // Settings, camera, diagnostics, mobile reactions & exit modal state
+  const [showSettings, setShowSettings] = useState<boolean>(false);
   const [showRulesModal, setShowRulesModal] = useState<boolean>(false);
+  const [showExitConfirm, setShowExitConfirm] = useState<boolean>(false);
+  const [showMobileReactions, setShowMobileReactions] = useState<boolean>(false);
+  const [inspectCamera, setInspectCamera] = useState<boolean>(false);
+  const [showDirectionDebug, setShowDirectionDebug] = useState<boolean>(false);
 
   const { cuesByPlayer, triggerFromEvents, clearCues } = useCharacterAnimation();
   const [discardState, setDiscardState] = useState<{
@@ -241,13 +259,20 @@ export function OnlineKadiArena({
   const reactionSeqRef = useRef<number>(1);
   const reactionTimersRef = useRef<Set<number>>(new Set());
   const roundStartedAtRef = useRef<number>(0);
+  const prevIsLocalTurnRef = useRef<boolean>(false);
+  const lastDrawTapRef = useRef<number>(0);
 
   const use3DRenderer = webglAvailable && prefs.renderMode === "3D";
   const publicView = publicSync.publicView as unknown as PublicGameView;
   const localHand = privateSync.privateView.hand as unknown as readonly Card[];
   const isHost = lobbyState.hostPlayerId === localPlayerId;
+  const otherConnectedHumans = lobbyState.seats.some(
+    (s) =>
+      !s.isBot &&
+      s.playerId !== localPlayerId &&
+      s.connectionStatus === "CONNECTED"
+  );
 
-  // Automatically strip any card IDs no longer in the player's authoritative hand
   const selectedCardIds = useMemo(() => {
     if (rawSelectedCardIds.length === 0) return rawSelectedCardIds;
     const handIds = new Set(localHand.map((c) => c.id));
@@ -299,7 +324,6 @@ export function OnlineKadiArena({
     return map;
   }, [lobbyState.seats]);
 
-  // Revision-guarded unique discard stack (prevents duplicate React keys across socket frames)
   const visibleDiscardCards = useMemo(() => {
     if (publicView.revision < discardState.revision) {
       return discardState.cards;
@@ -317,7 +341,6 @@ export function OnlineKadiArena({
     }
   }, [visibleDiscardCards, localHand, use3DRenderer]);
 
-  // Keep latest context values readable inside the WebSocket subscription callback
   const liveCtxRef = useRef({
     playerMaps,
     totalPlayers: rotatedPlayers.length,
@@ -351,7 +374,6 @@ export function OnlineKadiArena({
     use3DRenderer
   ]);
 
-  // Subscribe cleanly to real-time Colyseus socket events (all setState runs inside callbacks)
   useEffect(() => {
     return subscribeLiveEvents((liveEvent) => {
       const ctx = liveCtxRef.current;
@@ -367,6 +389,7 @@ export function OnlineKadiArena({
           setFlyingCards([]);
           setShockwaves([]);
           setRoundDurationSec(0);
+          setShowExitConfirm(false);
           break;
 
         case "GAME_EVENTS": {
@@ -403,6 +426,8 @@ export function OnlineKadiArena({
             setRoundDurationSec(
               Math.max(1, Math.round((now - roundStartedAtRef.current) / 1000))
             );
+            setShowSettings(false);
+            setShowMobileReactions(false);
           }
 
           if (msg.actorPlayerId === ctx.localPlayerId) {
@@ -484,7 +509,6 @@ export function OnlineKadiArena({
     });
   }, [subscribeLiveEvents]);
 
-  // Prune finished 3D flight & shockwave cues so GPU groups don't linger
   useEffect(() => {
     if (flyingCards.length === 0 && shockwaves.length === 0) return;
     const timer = window.setTimeout(() => {
@@ -524,6 +548,14 @@ export function OnlineKadiArena({
   const allowRankRequest =
     canLocalChooseSuit && publicView.pendingSuitChoice?.allowRankRequest === true;
   const canLocalDeclareNow = privateSync.privateView.canDeclareKadiNow;
+
+  // Subtle audio cue when the turn passes to the local player
+  useEffect(() => {
+    if (isLocalTurn && !prevIsLocalTurnRef.current && publicView.revision > 0) {
+      audioDirector.play("intro-tick", 2);
+    }
+    prevIsLocalTurnRef.current = isLocalTurn;
+  }, [isLocalTurn, publicView.revision]);
 
   const liveValidation = useMemo(() => {
     if (selectedCardIds.length === 0) return null;
@@ -628,25 +660,37 @@ export function OnlineKadiArena({
   };
 
   const handlePlaySelected = useCallback(() => {
-    if (selectedCardIds.length === 0) return;
+    if (!isLocalTurn || canLocalChooseSuit || selectedCardIds.length === 0) return;
     audioDirector.unlock();
     onPlayCards(
       selectedCardIds,
       declareKadiOnPlay && remainingHandQualifiesKadi ? true : undefined
     );
-  }, [declareKadiOnPlay, onPlayCards, remainingHandQualifiesKadi, selectedCardIds]);
+  }, [
+    canLocalChooseSuit,
+    declareKadiOnPlay,
+    isLocalTurn,
+    onPlayCards,
+    remainingHandQualifiesKadi,
+    selectedCardIds
+  ]);
 
   const handleDrawCard = useCallback(() => {
+    if (!isLocalTurn || canLocalChooseSuit) return;
+    const now = performance.now();
+    if (now - lastDrawTapRef.current < 260) return;
+    lastDrawTapRef.current = now;
     audioDirector.unlock();
     onDrawCard();
-  }, [onDrawCard]);
+  }, [canLocalChooseSuit, isLocalTurn, onDrawCard]);
 
   const handleChooseSuit = useCallback(
     (suit: Suit, rank: RequestableRank | null) => {
+      if (!canLocalChooseSuit) return;
       audioDirector.unlock();
       onChooseSuit(suit, rank);
     },
-    [onChooseSuit]
+    [canLocalChooseSuit, onChooseSuit]
   );
 
   const handleDeclareKadi = useCallback(() => {
@@ -658,6 +702,7 @@ export function OnlineKadiArena({
     (emoji: string) => {
       audioDirector.unlock();
       onSendReaction(emoji as ReactionEmoji);
+      setShowMobileReactions(false);
     },
     [onSendReaction]
   );
@@ -672,7 +717,7 @@ export function OnlineKadiArena({
   }, [prefs.handSortMode, updatePrefs]);
 
   useArenaKeyboard({
-    isSetupOpen: false,
+    isSetupOpen: showExitConfirm,
     isIntroPlaying: false,
     isLocalTurn,
     canLocalChooseSuit,
@@ -680,10 +725,18 @@ export function OnlineKadiArena({
     canPlaySelected: selectedCardIds.length > 0 && liveValidation?.ok === true,
     hasSelectedCards: selectedCardIds.length > 0,
     showRulesModal,
-    showSettings: false,
+    showSettings: showSettings || showExitConfirm || showMobileReactions,
     onCloseRulesModal: () => setShowRulesModal(false),
     onToggleRulesModal: () => setShowRulesModal((v) => !v),
-    onCloseSettings: () => {},
+    onCloseSettings: () => {
+      if (showExitConfirm) {
+        setShowExitConfirm(false);
+      } else if (showMobileReactions) {
+        setShowMobileReactions(false);
+      } else {
+        setShowSettings(false);
+      }
+    },
     onSkipIntro: () => {},
     onClearSelection: () => setRawSelectedCardIds([]),
     onPlaySelected: handlePlaySelected,
@@ -724,6 +777,16 @@ export function OnlineKadiArena({
     });
   }, [prefs.renderMode, updatePrefs, webglAvailable]);
 
+  const handleSelectSkinOnline = useCallback(
+    (skinId: CharacterSkinId) => {
+      audioDirector.unlock();
+      audioDirector.play("card-flick");
+      updatePrefs({ localSkinId: skinId });
+      onUpdateProfile({ skinId });
+    },
+    [onUpdateProfile, updatePrefs]
+  );
+
   return (
     <div
       ref={arenaRootRef}
@@ -738,7 +801,7 @@ export function OnlineKadiArena({
         reducedMotion={prefs.reducedMotion}
         targetFov={prefs.targetFov}
         hologramMode={prefs.hologramMode}
-        inspectCamera={false}
+        inspectCamera={inspectCamera}
         monitorEnabled={prefs.showPerfMonitor}
         contextActionsRef={contextActionsRef}
         shakeState={shakeState}
@@ -764,7 +827,7 @@ export function OnlineKadiArena({
         canLocalSelectSuit={canLocalChooseSuit}
         flyingCards={flyingCards}
         shockwaves={shockwaves}
-        onDrawClick={isLocalTurn ? handleDrawCard : undefined}
+        onDrawClick={isLocalTurn && !canLocalChooseSuit ? handleDrawCard : undefined}
         onSelectSuit={(suit) =>
           allowRankRequest ? setDraftRequestSuit(suit) : handleChooseSuit(suit, null)
         }
@@ -777,7 +840,7 @@ export function OnlineKadiArena({
           setCanvasMountKey((k) => k + 1);
         }}
         onStatsUpdate={setPerfStats}
-        onAutoDowngradeQuality={() => updatePrefs({ highQuality: false })}
+        onAutoDowngradeQuality={() => setShowLowFpsPrompt(true)}
         onRetry3D={handleRetry3D}
         onRestore3D={() => {
           const restored = contextActionsRef.current?.simulateRestoreContext() ?? false;
@@ -808,8 +871,10 @@ export function OnlineKadiArena({
         isIntroPlaying={false}
         accentColor={accentColor}
         use3DRenderer={use3DRenderer}
+        webglAvailable={webglAvailable}
         targetFov={prefs.targetFov}
         muted={prefs.muted}
+        settingsOpen={showSettings}
         onZoomIn={() => updatePrefs({ targetFov: prefs.targetFov - 4 })}
         onResetFov={() => updatePrefs({ targetFov: DEFAULT_FOV })}
         onZoomOut={() => updatePrefs({ targetFov: prefs.targetFov + 4 })}
@@ -822,13 +887,40 @@ export function OnlineKadiArena({
             audioDirector.play("card-flick");
           }
         }}
-        onOpenSetup={onLeaveRoom}
-        onRematch={() => {
-          if (isHost && publicView.phase === "ROUND_OVER") {
-            onRequestRematch();
-          }
+        onToggleRenderer={handleToggleRenderer}
+        onRematch={
+          isHost && publicView.phase === "ROUND_OVER"
+            ? onRequestRematch
+            : undefined
+        }
+        onToggleSettings={() => {
+          setShowMobileReactions(false);
+          setShowSettings((prev) => !prev);
         }}
-        onToggleSettings={handleToggleRenderer}
+        onLeaveRoom={() => {
+          setShowSettings(false);
+          setShowMobileReactions(false);
+          setShowExitConfirm(true);
+        }}
+      />
+
+      {/* Online Arena Settings Drawer (Graphics, Hologram, Camera, FOV, Skin, Audio, Diagnostics) */}
+      <ArenaSettingsDrawer
+        open={showSettings}
+        mode="online"
+        inviteCode={lobbyState.inviteCode}
+        prefs={prefs}
+        activePreset={lobbyState.preset}
+        rules={publicView.rules}
+        webglAvailable={webglAvailable}
+        use3DRenderer={use3DRenderer}
+        inspectCamera={inspectCamera}
+        showDirectionDebug={showDirectionDebug}
+        onClose={() => setShowSettings(false)}
+        onUpdatePrefs={updatePrefs}
+        onSelectSkin={handleSelectSkinOnline}
+        onToggleInspectCamera={() => setInspectCamera((v) => !v)}
+        onToggleDirectionDebug={() => setShowDirectionDebug((d) => !d)}
       />
 
       <div
@@ -848,11 +940,18 @@ export function OnlineKadiArena({
           onToggle={() => updatePrefs({ showActivityFeed: !prefs.showActivityFeed })}
         />
 
-        {use3DRenderer && prefs.showPerfMonitor && (
+        {use3DRenderer && prefs.showPerfMonitor && !showSettings && (
           <PerfStatsHUD
             stats={perfStats}
             highQuality={prefs.highQuality}
             activeAnimations={flyingCards.length + shockwaves.length}
+            onToggleQuality={() => {
+              const nextQuality = !prefs.highQuality;
+              updatePrefs({ highQuality: nextQuality });
+              if (!nextQuality) {
+                setShowLowFpsPrompt(false);
+              }
+            }}
             onSimulateContextLoss={() => {
               contextActionsRef.current?.simulateLoseContext();
             }}
@@ -866,6 +965,62 @@ export function OnlineKadiArena({
           activePlayerName={currentPlayerName}
           isLocalTurn={isLocalTurn}
         />
+
+        {/* Player-Choice Low-FPS Advisory Banner (never forces LOW-FX silently) */}
+        <AnimatePresence>
+          {use3DRenderer && prefs.highQuality && showLowFpsPrompt && (
+            <motion.div
+              role="status"
+              initial={prefs.reducedMotion ? false : { opacity: 0, y: -8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={prefs.reducedMotion ? undefined : { opacity: 0, y: -8 }}
+              className="pointer-events-auto flex max-w-[92vw] flex-wrap items-center justify-center gap-2 rounded-2xl border border-amber-400/55 bg-[#12161E]/95 px-3.5 py-2 text-[11px] shadow-2xl backdrop-blur-md"
+            >
+              <span className="inline-flex items-center gap-1.5 font-semibold text-amber-200">
+                <Gauge className="h-3.5 w-3.5 text-amber-300" />
+                Low frame rate detected on High Graphics.
+              </span>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    updatePrefs({ highQuality: false });
+                    setShowLowFpsPrompt(false);
+                    setCallout({
+                      id: `low-fx-${Date.now()}`,
+                      title: "LOW-FX GRAPHICS ENABLED",
+                      subtitle: "You can switch back to High anytime in Settings",
+                      tone: "cyan",
+                      createdAtMs: performance.now()
+                    });
+                  }}
+                  className="rounded-lg bg-[#C49A52] px-2.5 py-1 text-[10px] font-black text-neutral-950 transition hover:bg-[#E6C987]"
+                >
+                  Switch to Low-FX
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowLowFpsPrompt(false)}
+                  className="rounded-lg border border-white/15 bg-black/45 px-2.5 py-1 text-[10px] font-bold text-neutral-200 transition hover:border-[#E6C987] hover:text-white"
+                >
+                  Keep High
+                </button>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {/* Quick 1-Tap Re-Lock Pill when Orbit Inspect Camera is active */}
+        {use3DRenderer && inspectCamera && (
+          <button
+            type="button"
+            onClick={() => setInspectCamera(false)}
+            className="pointer-events-auto inline-flex items-center gap-1.5 rounded-full border border-emerald-400/55 bg-emerald-950/85 px-3 py-1 text-[10px] font-bold text-emerald-200 shadow-lg backdrop-blur-md transition hover:bg-emerald-900"
+          >
+            <Camera className="h-3 w-3" />
+            Orbit Inspect Active · Tap to Lock
+          </button>
+        )}
 
         <AnimatePresence>
           {callout && (
@@ -897,6 +1052,14 @@ export function OnlineKadiArena({
           )}
         </AnimatePresence>
 
+        {showDirectionDebug && (
+          <DirectionDiagnosticHud
+            players={rotatedPlayers}
+            currentPlayerId={publicView.currentPlayerId}
+            direction={publicView.direction}
+          />
+        )}
+
         <SuitRequestPicker
           open={canLocalChooseSuit}
           allowRankRequest={allowRankRequest}
@@ -907,6 +1070,47 @@ export function OnlineKadiArena({
           onSubmitRequest={handleChooseSuit}
         />
 
+        {/* Mobile-Only Quick Reactions Button & Tray (desktop bar lives inside ArenaBottomConsole) */}
+        <div className="pointer-events-auto absolute bottom-2 left-2.5 flex items-center gap-1.5 md:hidden">
+          <button
+            type="button"
+            aria-label="Send reaction emoji"
+            aria-expanded={showMobileReactions}
+            onClick={() => setShowMobileReactions((v) => !v)}
+            className={[
+              "flex h-8 w-8 items-center justify-center rounded-full border shadow-xl backdrop-blur-md transition",
+              showMobileReactions
+                ? "border-[#E6C987] bg-[#C49A52]/25 text-[#E6C987]"
+                : "border-white/15 bg-[#12151B]/88 text-neutral-200"
+            ].join(" ")}
+          >
+            <Smile className="h-4 w-4" />
+          </button>
+
+          <AnimatePresence>
+            {showMobileReactions && (
+              <motion.div
+                initial={prefs.reducedMotion ? false : { opacity: 0, x: -8, scale: 0.92 }}
+                animate={{ opacity: 1, x: 0, scale: 1 }}
+                exit={prefs.reducedMotion ? undefined : { opacity: 0, x: -8, scale: 0.92 }}
+                className="flex items-center gap-1 rounded-full border border-[#C49A52]/45 bg-[#12151B]/95 px-2 py-1 shadow-2xl backdrop-blur-md"
+              >
+                {MOBILE_REACTIONS.map((emoji) => (
+                  <button
+                    key={emoji}
+                    type="button"
+                    onClick={() => handleSendReaction(emoji)}
+                    className="flex h-7 w-7 items-center justify-center rounded-full text-base transition active:scale-125 hover:bg-white/10"
+                  >
+                    {emoji}
+                  </button>
+                ))}
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </div>
+
+        {/* Floating Live Reaction Bubbles */}
         <div className="pointer-events-none absolute right-3 bottom-2 flex flex-col items-end gap-1.5 md:right-5 md:bottom-4">
           <AnimatePresence>
             {reactions.map((r) => (
@@ -947,7 +1151,7 @@ export function OnlineKadiArena({
         errorToast={errorToast}
         mustDrawHint={mustDrawHint}
         handSortMode={prefs.handSortMode}
-        onOpenSettings={() => setShowRulesModal(true)}
+        onOpenSettings={() => setShowSettings(true)}
         onDeclareKadi={handleDeclareKadi}
         onToggleDeclareKadiOnPlay={() => setDeclareKadiOnPlay((v) => !v)}
         onDraw={handleDrawCard}
@@ -957,6 +1161,88 @@ export function OnlineKadiArena({
         onSendReaction={handleSendReaction}
         onToggleCard={handleToggleCard}
       />
+
+      {/* Safe Exit / Step-Away Confirmation Modal */}
+      <AnimatePresence>
+        {showExitConfirm && (
+          <motion.div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Leave Kadi Table"
+            initial={prefs.reducedMotion ? false : { opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={prefs.reducedMotion ? undefined : { opacity: 0 }}
+            onClick={() => setShowExitConfirm(false)}
+            className="pointer-events-auto fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+          >
+            <motion.div
+              initial={prefs.reducedMotion ? false : { scale: 0.94, y: 12 }}
+              animate={{ scale: 1, y: 0 }}
+              exit={prefs.reducedMotion ? undefined : { scale: 0.96, y: 8 }}
+              onClick={(e) => e.stopPropagation()}
+              className="flex w-full max-w-sm flex-col gap-4 rounded-3xl border border-rose-500/45 bg-gradient-to-b from-[#161B23] to-[#0B0E14] p-6 text-center text-xs shadow-2xl"
+            >
+              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl border border-rose-400/45 bg-rose-500/15 text-rose-300">
+                <LogOut className="h-6 w-6" />
+              </div>
+
+              <div>
+                <p className="text-[10px] font-extrabold uppercase tracking-[0.22em] text-rose-300">
+                  TABLE {lobbyState.inviteCode}
+                </p>
+                <h2 className="mt-1 text-lg font-black text-white">
+                  Leave Online Match?
+                </h2>
+                <p className="mt-1.5 text-neutral-400">
+                  Step away to keep your seat and cards reserved for 60 seconds, or leave
+                  permanently to return to the lobby.
+                </p>
+                {isHost && otherConnectedHumans && (
+                  <p className="mt-2 rounded-xl border border-amber-400/35 bg-amber-500/10 px-3 py-1.5 text-[11px] font-semibold text-amber-200">
+                    You are the room host — leaving permanently transfers host to the next player.
+                  </p>
+                )}
+              </div>
+
+              <div className="flex flex-col gap-2">
+                {publicView.phase !== "ROUND_OVER" && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowExitConfirm(false);
+                      onStepAwayRoom();
+                    }}
+                    className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-emerald-400/50 bg-emerald-500/20 py-2.5 font-bold text-emerald-200 transition hover:bg-emerald-500/30"
+                  >
+                    <PauseCircle className="h-4 w-4" />
+                    Step Away (Hold Seat 60s)
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowExitConfirm(false);
+                    onLeaveRoom();
+                  }}
+                  className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-rose-500/55 bg-rose-600/80 py-2.5 font-black text-white transition hover:bg-rose-500"
+                >
+                  <LogOut className="h-4 w-4" />
+                  Leave Table Permanently
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setShowExitConfirm(false)}
+                  className="w-full rounded-xl border border-white/15 bg-black/45 py-2.5 font-bold text-neutral-200 transition hover:border-[#E6C987] hover:text-white"
+                >
+                  Stay at Table
+                </button>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       <RoundOverModal
         open={publicView.phase === "ROUND_OVER"}
@@ -972,6 +1258,9 @@ export function OnlineKadiArena({
         turnCount={publicView.revision}
         players={rotatedPlayers}
         reducedMotion={prefs.reducedMotion}
+        secondaryLabel="Leave Table"
+        rematchLabel={isHost ? "Deal Rematch" : "Waiting for Host..."}
+        rematchDisabled={!isHost}
         onReturnToSetup={onLeaveRoom}
         onRematch={() => {
           if (isHost) {

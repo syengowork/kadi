@@ -260,7 +260,7 @@ export function applyAction(
   action: GameAction,
   options?: ApplyActionOptions
 ): EngineResult {
-  if (action.actionId.trim().length === 0) {
+  if (typeof action.actionId !== "string" || action.actionId.trim().length === 0) {
     return makeError("INVALID_ACTION_ID", "actionId must be a non-empty string.");
   }
 
@@ -289,7 +289,11 @@ export function applyAction(
   }
 
   // 2. Optimistic concurrency check
-  if (action.expectedRevision !== state.revision) {
+  if (
+    !Number.isInteger(action.expectedRevision) ||
+    action.expectedRevision < 0 ||
+    action.expectedRevision !== state.revision
+  ) {
     return makeError(
       "STALE_REVISION",
       `Expected revision ${action.expectedRevision}, but current revision is ${state.revision}.`
@@ -471,10 +475,26 @@ function handlePlayCards(
     events.push({ type: "PLAYER_BECAME_CARDLESS", playerId: player.id });
   };
 
+  const reconcileExistingKadiStatus = (): void => {
+    if (
+      updatedPlayer.hasDeclaredKadi &&
+      updatedPlayer.hand.length > 0 &&
+      !canArrangeAsWinningSequence(updatedPlayer.hand, state.rules)
+    ) {
+      updatedPlayer = {
+        ...updatedPlayer,
+        hasDeclaredKadi: false
+      };
+      events.push({ type: "KADI_RESET", playerId: player.id });
+    }
+  };
+
   const applyPostTurnKadi = (): void => {
     if (updatedPlayer.hand.length === 0) {
       return;
     }
+    reconcileExistingKadiStatus();
+
     if (action.declareKadi === true) {
       if (!updatedPlayer.hasDeclaredKadi) {
         updatedPlayer = {
@@ -571,6 +591,7 @@ function handlePlayCards(
         }
 
         applyNonWinningZeroHand();
+        reconcileExistingKadiStatus();
         nextKadiWindow = maybeOpenKadiWindow(updatedPlayer, nextRevision, state.rules);
         break;
       }
@@ -727,7 +748,7 @@ function handlePlayCards(
             nextPlayerIndex = state.currentPlayerIndex;
           } else {
             nextPhase = "PLAYING";
-            nextActiveSuit = sequence.endsOnSuit;
+            nextActiveSuit = sequence.endsOnSuit ?? state.activeSuit;
           }
         } else if (isRequestCounter) {
           if (power === 1) {
@@ -773,6 +794,7 @@ function handlePlayCards(
         applyNonWinningZeroHand();
 
         if (nextPhase === "CHOOSING_SUIT") {
+          reconcileExistingKadiStatus();
           if (
             action.declareKadi === true &&
             updatedPlayer.hand.length > 0 &&

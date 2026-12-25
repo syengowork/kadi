@@ -14,6 +14,9 @@ export interface RoundOverModalProps {
   readonly turnCount: number;
   readonly players: readonly PublicPlayerView[];
   readonly reducedMotion: boolean;
+  readonly secondaryLabel?: string;
+  readonly rematchLabel?: string;
+  readonly rematchDisabled?: boolean;
   readonly onReturnToSetup: () => void;
   readonly onRematch: () => void;
 }
@@ -28,6 +31,9 @@ export function RoundOverModal({
   turnCount,
   players,
   reducedMotion,
+  secondaryLabel = "Table Setup",
+  rematchLabel = "Play Rematch",
+  rematchDisabled = false,
   onReturnToSetup,
   onRematch
 }: RoundOverModalProps) {
@@ -86,14 +92,15 @@ export function RoundOverModal({
                 onClick={onReturnToSetup}
                 className="flex-1 rounded-2xl border border-white/15 bg-black/45 py-3 text-xs font-bold text-neutral-200 transition hover:border-[#E6C987]/60 hover:text-white"
               >
-                Table Setup
+                {secondaryLabel}
               </button>
               <button
                 type="button"
+                disabled={rematchDisabled}
                 onClick={onRematch}
-                className="flex-[1.5] rounded-2xl bg-gradient-to-r from-[#C49A52] to-[#E6C987] py-3 text-sm font-black text-neutral-950 shadow-xl transition hover:brightness-110"
+                className="flex-[1.5] rounded-2xl bg-gradient-to-r from-[#C49A52] to-[#E6C987] py-3 text-sm font-black text-neutral-950 shadow-xl transition hover:brightness-110 disabled:opacity-45"
               >
-                Play Rematch
+                {rematchLabel}
               </button>
             </div>
           </motion.div>
