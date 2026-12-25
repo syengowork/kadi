@@ -40,6 +40,7 @@ import {
   GameActivityFeed,
   buildActivityEntries
 } from "@/components/table/GameActivityFeed";
+import { MobileOrientationPrompt } from "@/components/table/MobileOrientationPrompt";
 import { RoundOverModal } from "@/components/table/RoundOverModal";
 import { SuitRequestPicker } from "@/components/table/SuitRequestPicker";
 import {
@@ -53,6 +54,7 @@ import { useArenaKeyboard } from "@/hooks/useArenaKeyboard";
 import { DEFAULT_FOV, useArenaPreferences } from "@/hooks/useArenaPreferences";
 import { useArenaViewport } from "@/hooks/useArenaViewport";
 import { useCharacterAnimation } from "@/hooks/useCharacterAnimation";
+import { useMobileOrientation } from "@/hooks/useMobileOrientation";
 import type {
   MultiplayerConnectionStatus,
   MultiplayerLiveEvent
@@ -210,7 +212,7 @@ export function OnlineKadiArena({
   onLeaveRoom
 }: OnlineKadiArenaProps) {
   const { prefs, updatePrefs } = useArenaPreferences();
-  const { isCompactLandscape } = useArenaViewport();
+  const viewport = useArenaViewport();
 
   const [webglAvailable] = useState<boolean>(() => detectWebGLSupport());
   const [webglLost, setWebglLost] = useState<boolean>(false);
@@ -272,6 +274,23 @@ export function OnlineKadiArena({
       s.playerId !== localPlayerId &&
       s.connectionStatus === "CONNECTED"
   );
+
+  const handleOrientationNotice = useCallback((title: string, subtitle: string) => {
+    setCallout({
+      id: `orient-${Date.now()}`,
+      title,
+      subtitle,
+      tone: "emerald",
+      createdAtMs: performance.now()
+    });
+  }, []);
+
+  const orientation = useMobileOrientation({
+    preference: prefs.mobileOrientation,
+    viewport,
+    onChangePreference: (mobileOrientation) => updatePrefs({ mobileOrientation }),
+    onNotice: handleOrientationNotice
+  });
 
   const selectedCardIds = useMemo(() => {
     if (rawSelectedCardIds.length === 0) return rawSelectedCardIds;
@@ -549,7 +568,6 @@ export function OnlineKadiArena({
     canLocalChooseSuit && publicView.pendingSuitChoice?.allowRankRequest === true;
   const canLocalDeclareNow = privateSync.privateView.canDeclareKadiNow;
 
-  // Subtle audio cue when the turn passes to the local player
   useEffect(() => {
     if (isLocalTurn && !prevIsLocalTurnRef.current && publicView.revision > 0) {
       audioDirector.play("intro-tick", 2);
@@ -875,6 +893,8 @@ export function OnlineKadiArena({
         targetFov={prefs.targetFov}
         muted={prefs.muted}
         settingsOpen={showSettings}
+        isFullscreen={orientation.isFullscreen}
+        canFullscreen={orientation.canFullscreen}
         onZoomIn={() => updatePrefs({ targetFov: prefs.targetFov - 4 })}
         onResetFov={() => updatePrefs({ targetFov: DEFAULT_FOV })}
         onZoomOut={() => updatePrefs({ targetFov: prefs.targetFov + 4 })}
@@ -888,6 +908,8 @@ export function OnlineKadiArena({
           }
         }}
         onToggleRenderer={handleToggleRenderer}
+        onToggleOrientation={() => void orientation.toggleOrientation()}
+        onToggleFullscreen={() => void orientation.toggleFullscreen()}
         onRematch={
           isHost && publicView.phase === "ROUND_OVER"
             ? onRequestRematch
@@ -904,7 +926,7 @@ export function OnlineKadiArena({
         }}
       />
 
-      {/* Online Arena Settings Drawer (Graphics, Hologram, Camera, FOV, Skin, Audio, Diagnostics) */}
+      {/* Online Arena Settings Drawer */}
       <ArenaSettingsDrawer
         open={showSettings}
         mode="online"
@@ -916,17 +938,25 @@ export function OnlineKadiArena({
         use3DRenderer={use3DRenderer}
         inspectCamera={inspectCamera}
         showDirectionDebug={showDirectionDebug}
+        isFullscreen={orientation.isFullscreen}
+        canFullscreen={orientation.canFullscreen}
         onClose={() => setShowSettings(false)}
         onUpdatePrefs={updatePrefs}
         onSelectSkin={handleSelectSkinOnline}
         onToggleInspectCamera={() => setInspectCamera((v) => !v)}
         onToggleDirectionDebug={() => setShowDirectionDebug((d) => !d)}
+        onChangeOrientation={(mode) =>
+          void orientation.applyOrientationPreference(mode)
+        }
+        onToggleFullscreen={() => void orientation.toggleFullscreen()}
       />
 
       <div
         className={[
           "pointer-events-none relative z-20 flex flex-1 flex-col items-center justify-start",
-          isCompactLandscape ? "gap-1 px-2 pt-0.5" : "gap-1.5 px-3 pt-1 md:gap-2 md:px-4"
+          viewport.isCompactLandscape
+            ? "gap-1 px-2 pt-0.5"
+            : "gap-1.5 px-3 pt-1 md:gap-2 md:px-4"
         ].join(" ")}
       >
         <GameActivityFeed
@@ -1010,6 +1040,17 @@ export function OnlineKadiArena({
           )}
         </AnimatePresence>
 
+        {/* Non-Blocking Mobile Rotation Prompt */}
+        <MobileOrientationPrompt
+          open={orientation.needsManualRotate}
+          targetOrientation={orientation.targetOrientation}
+          reducedMotion={prefs.reducedMotion}
+          onSwitchToAuto={() =>
+            void orientation.applyOrientationPreference("AUTO")
+          }
+          onDismiss={orientation.dismissRotatePrompt}
+        />
+
         {/* Quick 1-Tap Re-Lock Pill when Orbit Inspect Camera is active */}
         {use3DRenderer && inspectCamera && (
           <button
@@ -1070,8 +1111,8 @@ export function OnlineKadiArena({
           onSubmitRequest={handleChooseSuit}
         />
 
-        {/* Mobile-Only Quick Reactions Button & Tray (desktop bar lives inside ArenaBottomConsole) */}
-        <div className="pointer-events-auto absolute bottom-2 left-2.5 flex items-center gap-1.5 md:hidden">
+        {/* Mobile-Only Quick Reactions Button & Tray */}
+        <div className="pointer-events-auto absolute bottom-2 left-[max(0.625rem,env(safe-area-inset-left))] flex items-center gap-1.5 md:hidden">
           <button
             type="button"
             aria-label="Send reaction emoji"
@@ -1111,7 +1152,7 @@ export function OnlineKadiArena({
         </div>
 
         {/* Floating Live Reaction Bubbles */}
-        <div className="pointer-events-none absolute right-3 bottom-2 flex flex-col items-end gap-1.5 md:right-5 md:bottom-4">
+        <div className="pointer-events-none absolute right-[max(0.75rem,env(safe-area-inset-right))] bottom-2 flex flex-col items-end gap-1.5 md:right-5 md:bottom-4">
           <AnimatePresence>
             {reactions.map((r) => (
               <motion.div

@@ -19,6 +19,7 @@ export const MIN_FOV = 22;
 export const MAX_FOV = 58;
 
 export type ArenaRenderMode = "3D" | "2D";
+export type MobileOrientationPreference = "AUTO" | "LANDSCAPE" | "PORTRAIT";
 
 export interface ArenaPreferences {
   readonly version: 1;
@@ -28,6 +29,7 @@ export interface ArenaPreferences {
   readonly localSkinId: CharacterSkinId;
   readonly introSpeed: IntroSpeedSetting;
   readonly renderMode: ArenaRenderMode;
+  readonly mobileOrientation: MobileOrientationPreference;
   readonly hologramMode: HologramMode;
   readonly targetFov: number;
   readonly highQuality: boolean;
@@ -65,6 +67,11 @@ const VALID_HOLO_MODES: ReadonlySet<string> = new Set<HologramMode>([
 ]);
 
 const VALID_RENDER_MODES: ReadonlySet<string> = new Set<ArenaRenderMode>(["3D", "2D"]);
+const VALID_ORIENTATIONS: ReadonlySet<string> = new Set<MobileOrientationPreference>([
+  "AUTO",
+  "LANDSCAPE",
+  "PORTRAIT"
+]);
 const VALID_SKINS: ReadonlySet<string> = new Set<string>(CHARACTER_SKIN_IDS);
 const VALID_SORTS: ReadonlySet<string> = new Set<string>(HAND_SORT_ORDER);
 
@@ -86,6 +93,7 @@ function getDefaultPreferences(): ArenaPreferences {
     localSkinId: "nairobi_gold",
     introSpeed: "FULL",
     renderMode: "3D",
+    mobileOrientation: "AUTO",
     hologramMode: "SURFACE_ONLY",
     targetFov: DEFAULT_FOV,
     highQuality: true,
@@ -143,6 +151,11 @@ function readStoredPreferences(): ArenaPreferences {
         typeof record.renderMode === "string" && VALID_RENDER_MODES.has(record.renderMode)
           ? (record.renderMode as ArenaRenderMode)
           : defaults.renderMode,
+      mobileOrientation:
+        typeof record.mobileOrientation === "string" &&
+        VALID_ORIENTATIONS.has(record.mobileOrientation)
+          ? (record.mobileOrientation as MobileOrientationPreference)
+          : defaults.mobileOrientation,
       hologramMode:
         typeof record.hologramMode === "string" && VALID_HOLO_MODES.has(record.hologramMode)
           ? (record.hologramMode as HologramMode)

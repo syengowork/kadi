@@ -10,6 +10,7 @@ export interface PlayerHandProps {
   readonly cards: readonly Card[];
   readonly selectedCardIds: readonly string[];
   readonly size?: KadiCardSize;
+  readonly compact?: boolean;
   readonly disabled?: boolean;
   readonly reducedMotion?: boolean;
   readonly playableCardIds?: ReadonlySet<string>;
@@ -40,7 +41,7 @@ function getPlayStackSlicePx(count: number, size: KadiCardSize): number {
 /**
  * Partitioned Two-Hand Kadi layout:
  * - Unselected state: balanced natural card fan (or sleek scrollable rail on large hands).
- * - Partitioned state (≥1 card selected):
+ * - Partitioned state (>=1 card selected):
  *     LEFT  ("TO PLAY"):  Pinned, tilted left, ordered by play sequence, compresses to keep
  *                         far-left rank/suit visible + last card 100% readable.
  *     GAP:                Tactile vertical brass hairline divider.
@@ -51,6 +52,7 @@ export function PlayerHand({
   cards,
   selectedCardIds,
   size = "sm",
+  compact = false,
   disabled = false,
   reducedMotion = false,
   playableCardIds,
@@ -83,7 +85,6 @@ export function PlayerHand({
     return () => observer.disconnect();
   }, []);
 
-  // Partition into ordered Left ("To Play") stack and Right ("In Hand") remaining cards
   const { stagedCards, remainingCards } = useMemo(() => {
     if (selectedCardIds.length === 0) {
       return { stagedCards: [] as Card[], remainingCards: cards };
@@ -103,7 +104,6 @@ export function PlayerHand({
   const isPartitioned = stagedCards.length > 0;
   const cardWidth = CARD_WIDTH_PX[size];
 
-  // Compute compressed left-stack geometry
   const playStackLayout = useMemo(() => {
     const count = stagedCards.length;
     if (count === 0) {
@@ -121,7 +121,6 @@ export function PlayerHand({
     };
   }, [stagedCards.length, cardWidth, size]);
 
-  // Compute remaining right-hand geometry within the remaining viewport width
   const remainingLayout = useMemo(() => {
     const count = remainingCards.length;
     const minSlice = MIN_HAND_SLICE_PX[size];
@@ -143,12 +142,12 @@ export function PlayerHand({
     const neededSlice = (rightAvailable - cardWidth) / (count - 1);
 
     if (neededSlice >= cardWidth + maxGap) {
-      return { marginLeft: maxGap, needsScroll: false, maxFanDeg: 3.2 };
+      return { marginLeft: maxGap, needsScroll: false, maxFanDeg: compact ? 2.2 : 3.2 };
     }
 
     if (neededSlice >= minSlice) {
       const marginLeft = Math.floor(neededSlice - cardWidth);
-      const maxFanDeg = Math.min(3.8, 20 / count);
+      const maxFanDeg = Math.min(compact ? 2.6 : 3.8, 20 / count);
       return { marginLeft, needsScroll: false, maxFanDeg };
     }
 
@@ -160,6 +159,7 @@ export function PlayerHand({
   }, [
     availableWidth,
     cardWidth,
+    compact,
     isPartitioned,
     playStackLayout.totalWidth,
     remainingCards.length,
@@ -190,8 +190,6 @@ export function PlayerHand({
     };
   }, [remainingCards.length, remainingLayout.needsScroll, availableWidth, updateScrollIndicators]);
 
-  // Convert vertical mouse-wheel scrolling over a large hand into smooth horizontal card browsing
-  // (Ctrl+wheel still passes through for 3D arena FOV zooming)
   useEffect(() => {
     const el = handScrollRef.current;
     if (!el || !remainingLayout.needsScroll) return;
@@ -216,7 +214,7 @@ export function PlayerHand({
     return (
       <div
         ref={containerRef}
-        className={`flex min-h-[112px] w-full items-center justify-center text-xs italic text-neutral-400 ${className}`}
+        className={`flex ${compact ? "min-h-[76px]" : "min-h-[112px]"} w-full items-center justify-center text-xs italic text-neutral-400 ${className}`}
       >
         No cards in hand
       </div>
@@ -233,23 +231,24 @@ export function PlayerHand({
       <div ref={containerRef} className={`relative w-full ${className}`}>
         <div
           className={[
-            "flex w-full items-end pt-5 pb-2",
-            isPartitioned ? "justify-center gap-3 sm:gap-5" : "justify-center"
+            "flex w-full items-end",
+            compact ? "pt-2.5 pb-0.5" : "pt-5 pb-2",
+            isPartitioned ? "justify-center gap-2.5 sm:gap-5" : "justify-center"
           ].join(" ")}
         >
-          {/* ===============================================================
-              LEFT PARTITION: "TO PLAY" STACK (Pinned, Tilted Left, Compressed)
-             =============================================================== */}
+          {/* LEFT PARTITION: "TO PLAY" STACK */}
           {isPartitioned && (
             <div className="flex max-w-[44%] shrink-0 flex-col items-center">
               <div
                 onMouseLeave={() => setHoveredPlayId(null)}
-                className="flex max-w-full items-end overflow-x-auto px-2 pt-3 pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+                className={[
+                  "flex max-w-full items-end overflow-x-auto px-2 touch-pan-x [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
+                  compact ? "pt-1.5 pb-0.5" : "pt-3 pb-1"
+                ].join(" ")}
               >
                 {stagedCards.map((card, idx) => {
                   const isLast = idx === stagedCards.length - 1;
                   const isHovered = hoveredPlayId === card.id;
-                  // Natural leftward lean: leftmost card leans -6°, smoothing toward -2° at the right edge
                   const ratio =
                     stagedCards.length <= 1 ? 0.5 : idx / (stagedCards.length - 1);
                   const tiltDeg = reducedMotion ? 0 : -5.5 + ratio * 3.5;
@@ -283,9 +282,11 @@ export function PlayerHand({
                   );
                 })}
               </div>
-              <span className="mt-0.5 rounded-full border border-[#E6C987]/40 bg-[#C49A52]/20 px-2 py-0.5 text-[9px] font-extrabold uppercase tracking-[0.18em] text-[#E6C987]">
-                To Play · {stagedCards.length}
-              </span>
+              {!compact && (
+                <span className="mt-0.5 rounded-full border border-[#E6C987]/40 bg-[#C49A52]/20 px-2 py-0.5 text-[9px] font-extrabold uppercase tracking-[0.18em] text-[#E6C987]">
+                  To Play · {stagedCards.length}
+                </span>
+              )}
             </div>
           )}
 
@@ -293,13 +294,14 @@ export function PlayerHand({
           {isPartitioned && remainingCards.length > 0 && (
             <div
               aria-hidden="true"
-              className="mb-7 hidden h-20 w-px shrink-0 bg-gradient-to-b from-transparent via-[#E6C987]/65 to-transparent sm:block"
+              className={[
+                "hidden w-px shrink-0 bg-gradient-to-b from-transparent via-[#E6C987]/65 to-transparent sm:block",
+                compact ? "mb-3 h-14" : "mb-7 h-20"
+              ].join(" ")}
             />
           )}
 
-          {/* ===============================================================
-              RIGHT PARTITION: "IN HAND" PILE (Tilted Right + Accordion Spread)
-             =============================================================== */}
+          {/* RIGHT PARTITION: "IN HAND" PILE */}
           {remainingCards.length > 0 && (
             <div
               className={[
@@ -307,7 +309,6 @@ export function PlayerHand({
                 remainingLayout.needsScroll ? "min-w-0 flex-1" : "shrink-0"
               ].join(" ")}
             >
-              {/* Sleek Left Scroll Chevron */}
               {remainingLayout.needsScroll && scrollEdges.canLeft && (
                 <button
                   type="button"
@@ -319,7 +320,6 @@ export function PlayerHand({
                 </button>
               )}
 
-              {/* Sleek Right Scroll Chevron */}
               {remainingLayout.needsScroll && scrollEdges.canRight && (
                 <button
                   type="button"
@@ -335,24 +335,23 @@ export function PlayerHand({
                 ref={handScrollRef}
                 onMouseLeave={() => setHoveredHandIndex(null)}
                 className={[
-                  "flex w-full items-end px-3 pt-3 pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
+                  "flex w-full items-end touch-pan-x [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
+                  compact ? "pt-1.5 pb-0.5" : "pt-3 pb-1",
                   remainingLayout.needsScroll
                     ? "justify-start overflow-x-auto scroll-smooth px-9"
-                    : "justify-center overflow-visible"
+                    : "justify-center overflow-visible px-3"
                 ].join(" ")}
               >
                 {remainingCards.map((card, index) => {
                   const playable =
                     playableCardIds === undefined || playableCardIds.has(card.id);
                   const isHovered = hoveredHandIndex === index;
-                  // Accordion spread: hovering any card in an overlapping hand parts cards to its right
                   const isPushedRight =
                     !reducedMotion &&
                     hoveredHandIndex !== null &&
                     index > hoveredHandIndex &&
                     remainingLayout.marginLeft < -10;
 
-                  // Opposite rightward tilt when partitioned; balanced fan when unpartitioned
                   let tiltDeg = 0;
                   if (!reducedMotion) {
                     if (isPartitioned) {
@@ -402,10 +401,10 @@ export function PlayerHand({
                 })}
               </div>
 
-              {(isPartitioned || remainingLayout.needsScroll) && (
+              {!compact && (isPartitioned || remainingLayout.needsScroll) && (
                 <span className="mt-0.5 text-[9px] font-bold uppercase tracking-[0.18em] text-neutral-400">
                   {remainingLayout.needsScroll
-                    ? `In Hand · ${remainingCards.length} Cards · Scroll or Use Arrows`
+                    ? `In Hand · ${remainingCards.length} Cards · Swipe or Use Arrows`
                     : `In Hand · ${remainingCards.length}`}
                 </span>
               )}

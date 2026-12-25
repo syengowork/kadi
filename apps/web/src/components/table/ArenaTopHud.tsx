@@ -12,9 +12,12 @@ import {
   Layers,
   Lock,
   LogOut,
+  Maximize2,
+  Minimize2,
   RotateCcw,
   Settings,
   SlidersHorizontal,
+  Smartphone,
   Volume2,
   VolumeX,
   ZoomIn,
@@ -42,12 +45,16 @@ export interface ArenaTopHudProps {
   readonly targetFov: number;
   readonly muted: boolean;
   readonly settingsOpen?: boolean;
+  readonly isFullscreen?: boolean;
+  readonly canFullscreen?: boolean;
   readonly onZoomIn: () => void;
   readonly onResetFov: () => void;
   readonly onZoomOut: () => void;
   readonly onOpenRules: () => void;
   readonly onToggleMute: () => void;
   readonly onToggleRenderer?: () => void;
+  readonly onToggleOrientation?: () => void;
+  readonly onToggleFullscreen?: () => void;
   readonly onOpenSetup?: () => void;
   readonly onRematch?: () => void;
   readonly onToggleSettings: () => void;
@@ -68,18 +75,22 @@ export function ArenaTopHud({
   targetFov,
   muted,
   settingsOpen = false,
+  isFullscreen = false,
+  canFullscreen = false,
   onZoomIn,
   onResetFov,
   onZoomOut,
   onOpenRules,
   onToggleMute,
   onToggleRenderer,
+  onToggleOrientation,
+  onToggleFullscreen,
   onOpenSetup,
   onRematch,
   onToggleSettings,
   onLeaveRoom
 }: ArenaTopHudProps) {
-  const { isCompactLandscape } = useArenaViewport();
+  const { isCompactLandscape, isMobile, isPortrait } = useArenaViewport();
 
   const activeSuitDisplay = publicView.activeCardRequest?.suit ?? publicView.activeSuit;
   const suitTheme = SUIT_THEMES[activeSuitDisplay];
@@ -238,7 +249,52 @@ export function ArenaTopHud({
         </button>
       )}
 
-      {/* 4. Solo Table Setup (only rendered when available) */}
+      {/* 4. Mobile 1-Tap Orientation Switcher (Portrait <-> Landscape) */}
+      {isMobile && onToggleOrientation && (
+        <button
+          type="button"
+          title={
+            isPortrait
+              ? "Switch to Widescreen Landscape"
+              : "Switch to Portrait View"
+          }
+          aria-label={
+            isPortrait
+              ? "Switch to Widescreen Landscape"
+              : "Switch to Portrait View"
+          }
+          onClick={onToggleOrientation}
+          className={[
+            iconBtnClass,
+            "border-emerald-400/40 bg-emerald-950/45 text-emerald-300 hover:border-emerald-400"
+          ].join(" ")}
+        >
+          <Smartphone
+            className={`${iconSize} transition-transform duration-300 ${
+              isPortrait ? "-rotate-90" : "rotate-0"
+            }`}
+          />
+        </button>
+      )}
+
+      {/* 5. Fullscreen Toggle */}
+      {canFullscreen && onToggleFullscreen && (
+        <button
+          type="button"
+          title={isFullscreen ? "Exit Fullscreen" : "Enter Fullscreen"}
+          aria-label={isFullscreen ? "Exit Fullscreen" : "Enter Fullscreen"}
+          onClick={onToggleFullscreen}
+          className={iconBtnClass}
+        >
+          {isFullscreen ? (
+            <Minimize2 className={`${iconSize} text-[#E6C987]`} />
+          ) : (
+            <Maximize2 className={`${iconSize} text-[#E6C987]`} />
+          )}
+        </button>
+      )}
+
+      {/* 6. Solo Table Setup */}
       {onOpenSetup && (
         <button
           type="button"
@@ -251,7 +307,7 @@ export function ArenaTopHud({
         </button>
       )}
 
-      {/* 5. Rematch (Solo always; Online only for host when round over) */}
+      {/* 7. Rematch */}
       {onRematch && (
         <button
           type="button"
@@ -264,10 +320,10 @@ export function ArenaTopHud({
         </button>
       )}
 
-      {/* 6. Settings Gear (Graphics, Camera, Hologram, Skin, Diagnostics) */}
+      {/* 8. Settings Gear */}
       <button
         type="button"
-        title="Arena Settings (Graphics, Camera, Hologram & Skin)"
+        title="Arena Settings (Graphics, Camera, Hologram, Orientation & Skin)"
         aria-label="Open arena settings"
         aria-expanded={settingsOpen}
         onClick={onToggleSettings}
@@ -285,7 +341,7 @@ export function ArenaTopHud({
         />
       </button>
 
-      {/* 7. Exit / Leave Table (Rose Door icon — opens confirmation dialog) */}
+      {/* 9. Exit / Leave Table */}
       {onLeaveRoom && (
         <button
           type="button"
@@ -367,7 +423,7 @@ export function ArenaTopHud({
 
   if (isCompactLandscape) {
     return (
-      <header className="pointer-events-none relative z-20 flex w-full items-center justify-between gap-2 px-2.5 pt-1.5 pb-1">
+      <header className="pointer-events-none relative z-20 flex w-full items-center justify-between gap-2 pt-[max(0.375rem,env(safe-area-inset-top))] pr-[max(0.625rem,env(safe-area-inset-right))] pb-1 pl-[max(0.625rem,env(safe-area-inset-left))]">
         {statusPill}
         <div className="min-w-0 flex-1">{opponentStrip}</div>
         {controlsCluster}
@@ -376,7 +432,7 @@ export function ArenaTopHud({
   }
 
   return (
-    <header className="pointer-events-none relative z-20 flex w-full flex-col gap-1.5 px-2.5 pt-2 pb-1 md:flex-row md:items-start md:justify-between md:gap-2 md:p-4">
+    <header className="pointer-events-none relative z-20 flex w-full flex-col gap-1.5 pt-[max(0.5rem,env(safe-area-inset-top))] pr-[max(0.625rem,env(safe-area-inset-right))] pb-1 pl-[max(0.625rem,env(safe-area-inset-left))] md:flex-row md:items-start md:justify-between md:gap-2 md:p-4">
       <div className="flex w-full items-center justify-between gap-2 md:contents">
         {statusPill}
         <div className="hidden md:flex md:items-center md:justify-center">

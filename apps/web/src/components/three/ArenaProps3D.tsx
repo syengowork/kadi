@@ -108,37 +108,57 @@ function useSharedCardBackAsset(): SharedCardBackAsset {
 const BASE_CAM_Y = 0.52;
 const BASE_CAM_Z = 0.68;
 
+export interface ArenaFovZoomControllerProps {
+  readonly targetFov: number;
+  readonly inspectCamera?: boolean;
+  readonly reducedMotion: boolean;
+}
+
 export function ArenaFovZoomController({
   targetFov,
+  inspectCamera = false,
   reducedMotion
-}: {
-  readonly targetFov: number;
-  readonly reducedMotion: boolean;
-}) {
+}: ArenaFovZoomControllerProps) {
   useFrame((state, delta) => {
     const cam = state.camera;
     if (!(cam instanceof THREE.PerspectiveCamera)) {
       return;
     }
 
-    const aspect = Math.max(0.35, state.size.width / Math.max(1, state.size.height));
+    const width = Math.max(1, state.size.width);
+    const height = Math.max(1, state.size.height);
+    const aspect = Math.max(0.35, width / height);
     const isPortrait = aspect < 1.0;
+    const isCompactLandscape = !isPortrait && height <= 520;
+    const userZoomDelta = targetFov - 40;
 
-    // On narrow portrait phones, Three.js's fixed vertical FOV squeezes horizontal FOV.
-    // Enforce a minimum horizontal framing (~39 deg) while still respecting user zoom offsets.
     let effectiveFov = targetFov;
-    if (aspect < 1.15) {
-      const minHorizontalRad = THREE.MathUtils.degToRad(39);
+    let desiredY = BASE_CAM_Y;
+    let desiredZ = BASE_CAM_Z;
+
+    if (isPortrait) {
+      // Portrait phone: guarantee full horizontal framing of the octagonal table & side characters
+      const minHorizontalRad = THREE.MathUtils.degToRad(41);
       const minVerticalRad = 2 * Math.atan(Math.tan(minHorizontalRad / 2) / aspect);
       const portraitBaseFov = Math.min(72, THREE.MathUtils.radToDeg(minVerticalRad));
-      const userZoomDelta = targetFov - 40;
-      effectiveFov = THREE.MathUtils.clamp(portraitBaseFov + userZoomDelta * 0.75, 34, 78);
+      effectiveFov = THREE.MathUtils.clamp(portraitBaseFov + userZoomDelta * 0.72, 34, 78);
+      desiredY = 0.61;
+      desiredZ = 0.75;
+    } else if (isCompactLandscape) {
+      // Widescreen mobile landscape (e.g. 844x390 / 915x412): keep table, characters & hologram tall and crisp
+      const wideBoost = aspect > 1.95 ? 4 : 2;
+      effectiveFov = THREE.MathUtils.clamp(targetFov + wideBoost, 26, 60);
+      desiredY = 0.5;
+      desiredZ = 0.65;
+    } else if (aspect < 1.25) {
+      // Narrow tablet / split-screen
+      const minHorizontalRad = THREE.MathUtils.degToRad(40);
+      const minVerticalRad = 2 * Math.atan(Math.tan(minHorizontalRad / 2) / aspect);
+      const tabletBaseFov = Math.min(60, THREE.MathUtils.radToDeg(minVerticalRad));
+      effectiveFov = THREE.MathUtils.clamp(tabletBaseFov + userZoomDelta * 0.85, 26, 66);
+      desiredY = 0.55;
+      desiredZ = 0.7;
     }
-
-    // Pull camera gently higher & back in portrait so the full octagonal table sits
-    // cleanly between the top HUD and bottom player hand.
-    const desiredY = isPortrait ? 0.62 : BASE_CAM_Y;
-    const desiredZ = isPortrait ? 0.76 : BASE_CAM_Z;
 
     const alpha = reducedMotion ? 1 : 1 - Math.exp(-10 * Math.min(delta, 0.05));
     let needsMatrixUpdate = false;
@@ -152,11 +172,17 @@ export function ArenaFovZoomController({
       needsMatrixUpdate = true;
     }
 
-    if (Math.abs(desiredY - cam.position.y) > 0.001) {
-      cam.position.y += (desiredY - cam.position.y) * alpha;
-    }
-    if (Math.abs(desiredZ - cam.position.z) > 0.001) {
-      cam.position.z += (desiredZ - cam.position.z) * alpha;
+    // Yield camera position while user orbits freely in Inspect mode; smoothly recenter when locked
+    if (!inspectCamera) {
+      if (Math.abs(cam.position.x) > 0.001) {
+        cam.position.x += (0 - cam.position.x) * alpha;
+      }
+      if (Math.abs(desiredY - cam.position.y) > 0.001) {
+        cam.position.y += (desiredY - cam.position.y) * alpha;
+      }
+      if (Math.abs(desiredZ - cam.position.z) > 0.001) {
+        cam.position.z += (desiredZ - cam.position.z) * alpha;
+      }
     }
 
     if (needsMatrixUpdate) {
@@ -344,6 +370,7 @@ function KadiToken3D({
     if (reducedMotion) {
       dropProgressRef.current = 1;
       grp.position.y = 0.001;
+      grp.rotation.y = 0;
       return;
     }
 
@@ -392,6 +419,14 @@ function SuitTotemsSelector3D({
     return map;
   }, [gltf.scene]);
 
+  useEffect(() => {
+    return () => {
+      if (typeof document !== "undefined") {
+        document.body.style.cursor = "auto";
+      }
+    };
+  }, []);
+
   useFrame((state, delta) => {
     if (!orbitRef.current || reducedMotion) return;
     orbitRef.current.rotation.y += Math.min(delta, 0.05) * 0.48;
@@ -415,6 +450,17 @@ function SuitTotemsSelector3D({
             key={suit}
             position={[x, 0, z]}
             scale={1.35}
+            onPointerOver={(e) => {
+              e.stopPropagation();
+              if (canSelect && typeof document !== "undefined") {
+                document.body.style.cursor = "pointer";
+              }
+            }}
+            onPointerOut={() => {
+              if (typeof document !== "undefined") {
+                document.body.style.cursor = "auto";
+              }
+            }}
             onClick={(e) => {
               e.stopPropagation();
               if (canSelect) {
@@ -423,6 +469,11 @@ function SuitTotemsSelector3D({
             }}
           >
             <primitive object={obj} />
+            {/* Invisible slightly wider touch/click hitbox for comfortable mobile selection */}
+            <mesh visible={false}>
+              <sphereGeometry args={[0.032, 8, 8]} />
+              <meshBasicMaterial transparent opacity={0} />
+            </mesh>
             <mesh position={[0, -0.028, 0]} rotation={[-Math.PI / 2, 0, 0]}>
               <ringGeometry args={[0.018, 0.023, 24]} />
               <meshBasicMaterial
@@ -474,6 +525,7 @@ function OpponentSeat3D({
 }) {
   const seatGltf = useGLTF(PLAYER_SEATS_MODEL_URL);
   const glowMatRef = useRef<THREE.MeshStandardMaterial | null>(null);
+  const targetGlowColorRef = useRef<THREE.Color>(new THREE.Color("#6B5A38"));
 
   const facingYaw = Math.atan2(-position[0], -position[2]);
   const seatClone = useMemo(() => seatGltf.scene.clone(true), [seatGltf.scene]);
@@ -500,22 +552,36 @@ function OpponentSeat3D({
     };
   }, [seatClone]);
 
-  const statusColor = isWinner
-    ? "#F5C451"
-    : player.hasDeclaredKadi
+  const statusColor = !player.isConnected
+    ? "#F59E0B"
+    : isWinner
       ? "#F5C451"
-      : player.isCardless
-        ? "#FF3B6B"
-        : isCurrentTurn
-          ? "#1AD196"
-          : "#6B5A38";
+      : player.hasDeclaredKadi
+        ? "#F5C451"
+        : player.isCardless
+          ? "#FF3B6B"
+          : isCurrentTurn
+            ? "#1AD196"
+            : "#6B5A38";
 
-  useFrame((state) => {
+  useEffect(() => {
+    targetGlowColorRef.current.set(statusColor);
+  }, [statusColor]);
+
+  useFrame((state, delta) => {
     const mat = glowMatRef.current;
     if (!mat) return;
-    mat.color.set(statusColor);
-    mat.emissive.set(statusColor);
-    if (isWinner || isCurrentTurn || player.hasDeclaredKadi) {
+
+    const lerpStep = reducedMotion ? 1 : Math.min(1, Math.min(delta, 0.05) * 8);
+    mat.color.lerp(targetGlowColorRef.current, lerpStep);
+    mat.emissive.lerp(targetGlowColorRef.current, lerpStep);
+
+    if (!player.isConnected) {
+      const slowPulse = reducedMotion
+        ? 0.65
+        : 0.45 + ((Math.sin(state.clock.elapsedTime * 2.2) + 1) * 0.5) * 0.45;
+      mat.emissiveIntensity = slowPulse;
+    } else if (isWinner || isCurrentTurn || player.hasDeclaredKadi) {
       const wave = reducedMotion
         ? 1
         : 0.8 + ((Math.sin(state.clock.elapsedTime * 4) + 1) * 0.5) * 1.1;
@@ -593,10 +659,16 @@ function CardFaceFlight3DItem({
   readonly reducedMotion: boolean;
 }) {
   const groupRef = useRef<THREE.Group | null>(null);
+  const travelYaw = Math.atan2(cue.to[0] - cue.from[0], cue.to[2] - cue.from[2]);
 
   useFrame(() => {
     const grp = groupRef.current;
     if (!grp) return;
+
+    if (reducedMotion) {
+      grp.visible = false;
+      return;
+    }
 
     const elapsed = performance.now() - cue.startedAtMs - cue.delayMs;
     if (elapsed < 0) {
@@ -620,9 +692,9 @@ function CardFaceFlight3DItem({
       cue.from[2] + (cue.to[2] - cue.from[2]) * ease
     );
     grp.rotation.set(
-      -Math.PI / 2 + Math.sin(t * Math.PI) * 0.5,
+      -Math.PI / 2 + Math.sin(t * Math.PI) * 0.45,
       0,
-      (1 - ease) * 0.65
+      travelYaw * (1 - ease) * 0.45
     );
   });
 
@@ -640,16 +712,24 @@ function CardFaceFlight3DItem({
 
 function CardBackFlight3DItem({
   cue,
-  cardBackAsset
+  cardBackAsset,
+  reducedMotion
 }: {
   readonly cue: CardBackFlightCue;
   readonly cardBackAsset: SharedCardBackAsset;
+  readonly reducedMotion: boolean;
 }) {
   const groupRef = useRef<THREE.Group | null>(null);
+  const travelYaw = Math.atan2(cue.to[0] - cue.from[0], cue.to[2] - cue.from[2]);
 
   useFrame(() => {
     const grp = groupRef.current;
     if (!grp) return;
+
+    if (reducedMotion) {
+      grp.visible = false;
+      return;
+    }
 
     const elapsed = performance.now() - cue.startedAtMs - cue.delayMs;
     if (elapsed < 0) {
@@ -676,7 +756,7 @@ function CardBackFlight3DItem({
     grp.rotation.set(
       Math.PI / 2 - Math.sin(t * Math.PI) * 0.35,
       0,
-      (1 - ease) * 0.55
+      travelYaw * (1 - ease) * 0.45
     );
   });
 
@@ -718,6 +798,7 @@ function ShockwaveRing3D({ cue }: { readonly cue: TableShockwaveCue }) {
   return (
     <mesh
       ref={meshRef}
+      visible={false}
       position={[cue.origin[0], 0.004, cue.origin[2]]}
       rotation={[-Math.PI / 2, 0, 0]}
     >
@@ -841,6 +922,7 @@ export function ArenaProps3D({
             key={cue.id}
             cue={cue}
             cardBackAsset={cardBackAsset}
+            reducedMotion={reducedMotion}
           />
         ) : (
           <CardFaceFlight3DItem

@@ -32,6 +32,7 @@ import {
   type WebGLContextActions
 } from "@/components/three/PerformanceMonitor3D";
 import { DEFAULT_FOV } from "@/hooks/useArenaPreferences";
+import { useArenaViewport } from "@/hooks/useArenaViewport";
 import type { CharacterAnimationCue } from "@/hooks/useCharacterAnimation";
 import type {
   FlyingCardCue,
@@ -134,7 +135,15 @@ export function ArenaStageLayer({
   onRestore3D,
   onSwitchTo2D
 }: ArenaStageLayerProps) {
+  const { isPortrait, isCompactLandscape } = useArenaViewport();
   const pendingBombCount = pendingBomb?.drawCount ?? 0;
+
+  // Orientation-tuned orbit target keeps the table, cards, hologram & characters centered between top HUD and bottom hand
+  const orbitTarget: [number, number, number] = isPortrait
+    ? [0, -0.02, 0.03]
+    : isCompactLandscape
+      ? [0, 0.01, 0.015]
+      : [0, 0.03, -0.02];
 
   return (
     <>
@@ -148,9 +157,9 @@ export function ArenaStageLayer({
             <Canvas
               key={`canvas-${canvasMountKey}`}
               shadows={highQuality ? "percentage" : false}
-              dpr={highQuality ? [1, 1.25] : [1, 1]}
+              dpr={highQuality ? [1, 1.75] : [1, 1.35]}
               gl={{
-                antialias: !highQuality,
+                antialias: true,
                 powerPreference: "high-performance",
                 toneMapping: THREE.ACESFilmicToneMapping,
                 toneMappingExposure: 1.08
@@ -207,6 +216,7 @@ export function ArenaStageLayer({
 
               <ArenaFovZoomController
                 targetFov={targetFov}
+                inspectCamera={inspectCamera}
                 reducedMotion={reducedMotion}
               />
 
@@ -281,7 +291,7 @@ export function ArenaStageLayer({
               )}
 
               <OrbitControls
-                target={[0, 0.03, -0.02]}
+                target={orbitTarget}
                 enablePan={false}
                 enableRotate={inspectCamera}
                 enableZoom={false}

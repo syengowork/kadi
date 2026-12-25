@@ -127,9 +127,10 @@ export function ArenaBottomConsole({
   return (
     <section
       className={[
-        "pointer-events-none relative z-20 flex w-full flex-col items-center px-1.5 transition-all duration-300 sm:px-4",
+        "pointer-events-none relative z-20 flex w-full flex-col items-center transition-all duration-300",
+        "pr-[max(0.375rem,env(safe-area-inset-right))] pl-[max(0.375rem,env(safe-area-inset-left))] sm:px-4",
         isCompactLandscape
-          ? "pb-1"
+          ? "pb-[max(0.25rem,env(safe-area-inset-bottom))]"
           : "pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:pb-2.5",
         isIntroPlaying ? "translate-y-4 opacity-0" : "translate-y-0 opacity-100"
       ].join(" ")}
@@ -206,7 +207,7 @@ export function ArenaBottomConsole({
         ) : null}
       </AnimatePresence>
 
-      {/* Selected Combo Stack Tray (1-tap remove without hunting in a large hand) */}
+      {/* Selected Combo Stack Tray */}
       <AnimatePresence>
         {orderedSelectedCards.length >= 2 && (
           <motion.div
@@ -396,12 +397,13 @@ export function ArenaBottomConsole({
         </div>
       </div>
 
-      {/* Responsive Interactive Hand Dock (auto-scales to `xs` in compact mobile landscape) */}
+      {/* Responsive Interactive Hand Dock */}
       <div data-allow-scroll="true" className="pointer-events-auto w-full max-w-5xl">
         <PlayerHand
           cards={sortedLocalHand}
           selectedCardIds={selectedCardIds}
           size={handCardSize}
+          compact={isCompactLandscape}
           disabled={!isLocalTurn || canLocalChooseSuit}
           reducedMotion={reducedMotion}
           playableCardIds={playableCardIds}

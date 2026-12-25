@@ -29,6 +29,7 @@ import {
   validatePlayMove
 } from "@kadi/game-engine";
 import { AnimatePresence, motion } from "framer-motion";
+import { Camera, Gauge } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { SUIT_THEMES } from "@/components/cards/card-tokens";
 import { resolveSeatSkins } from "@/components/characters/character-skins";
@@ -41,8 +42,10 @@ import {
 import { useArenaFovGestures } from "@/hooks/useArenaFovGestures";
 import { useArenaKeyboard } from "@/hooks/useArenaKeyboard";
 import { DEFAULT_FOV, useArenaPreferences } from "@/hooks/useArenaPreferences";
+import { useArenaViewport } from "@/hooks/useArenaViewport";
 import { useCharacterAnimation } from "@/hooks/useCharacterAnimation";
 import { useMatchIntro } from "@/hooks/useMatchIntro";
+import { useMobileOrientation } from "@/hooks/useMobileOrientation";
 import {
   type ArenaCalloutCue,
   type FlyingCardCue,
@@ -72,6 +75,7 @@ import {
   buildActivityEntries
 } from "./GameActivityFeed";
 import { MatchIntroOverlay } from "./MatchIntroOverlay";
+import { MobileOrientationPrompt } from "./MobileOrientationPrompt";
 import {
   type ArenaPlayerCount,
   type IntroSpeedSetting,
@@ -117,12 +121,14 @@ function createArenaRound(params: {
 
 export function KadiArena() {
   const { prefs, updatePrefs } = useArenaPreferences();
+  const viewport = useArenaViewport();
 
   // Renderer resilience & telemetry
   const [webglAvailable] = useState<boolean>(() => detectWebGLSupport());
   const [webglLost, setWebglLost] = useState<boolean>(false);
   const [canvasMountKey, setCanvasMountKey] = useState<number>(1);
   const [perfStats, setPerfStats] = useState<RenderPerfStats | null>(null);
+  const [showLowFpsPrompt, setShowLowFpsPrompt] = useState<boolean>(false);
 
   // Match & rule state (`gameState === null` => Pre-Match Setup)
   const [activePreset, setActivePreset] = useState<GameModePresetId | "CUSTOM">(
@@ -170,11 +176,27 @@ export function KadiArena() {
 
   const use3DRenderer = webglAvailable && prefs.renderMode === "3D";
 
+  const handleOrientationNotice = useCallback((title: string, subtitle: string) => {
+    setCallout({
+      id: `orient-${Date.now()}`,
+      title,
+      subtitle,
+      tone: "emerald",
+      createdAtMs: performance.now()
+    });
+  }, []);
+
+  const orientation = useMobileOrientation({
+    preference: prefs.mobileOrientation,
+    viewport,
+    onChangePreference: (mobileOrientation) => updatePrefs({ mobileOrientation }),
+    onNotice: handleOrientationNotice
+  });
+
   useEffect(() => {
     warmCardHttpCache();
   }, []);
 
-  // Modular intro choreography hook
   const handleIntroComplete = useCallback(() => {
     roundStartedAtRef.current = performance.now();
     presentationBusyUntilRef.current = performance.now() + 380;
@@ -199,7 +221,6 @@ export function KadiArena() {
     onIntroComplete: handleIntroComplete
   });
 
-  // Modular touchpad/touchscreen FOV gestures hook
   useArenaFovGestures({
     containerRef: arenaRootRef,
     enabled: use3DRenderer,
@@ -207,7 +228,6 @@ export function KadiArena() {
     onChangeFov: (nextFov) => updatePrefs({ targetFov: nextFov })
   });
 
-  // WebGL context recovery & adaptive quality callbacks
   const handleWebGLContextLost = useCallback(() => {
     setWebglLost(true);
     setPerfStats(null);
@@ -240,18 +260,26 @@ export function KadiArena() {
     }
   }, []);
 
-  const handleAutoDowngradeQuality = useCallback(() => {
-    updatePrefs({ highQuality: false });
+  const handleLowFpsDetected = useCallback(() => {
+    setShowLowFpsPrompt(true);
+  }, []);
+
+  const handleToggleRenderer = useCallback(() => {
+    if (!webglAvailable) return;
+    const nextMode = prefs.renderMode === "3D" ? "2D" : "3D";
+    updatePrefs({ renderMode: nextMode });
     setCallout({
-      id: `perf-downgrade-${Math.round(performance.now())}`,
-      title: "ADAPTIVE LOW-FX ENABLED",
-      subtitle: "Switched to smooth mobile-safe graphics",
+      id: `renderer-${Date.now()}`,
+      title: nextMode === "2D" ? "2D TABLE MODE" : "3D WEBGL ARENA",
+      subtitle:
+        nextMode === "2D"
+          ? "Switched to lightweight 2D tabletop"
+          : "Switched to 3D Nairobi Lounge",
       tone: "cyan",
       createdAtMs: performance.now()
     });
-  }, [updatePrefs]);
+  }, [prefs.renderMode, updatePrefs, webglAvailable]);
 
-  // Derived views & selectors
   const publicView = useMemo(
     () => (gameState !== null ? projectPublicView(gameState) : null),
     [gameState]
@@ -405,7 +433,6 @@ export function KadiArena() {
     [playerMaps.idToName]
   );
 
-  // Core match action dispatcher (engine + trace + audio + presentation)
   const commitGameAction = useCallback(
     (action: GameAction) => {
       if (gameState === null) return;
@@ -451,6 +478,7 @@ export function KadiArena() {
         setRoundDurationSec(
           Math.max(1, Math.round((now - roundStartedAtRef.current) / 1000))
         );
+        setShowSettings(false);
       }
 
       audioDirector.playFromEvents(result.events);
@@ -516,7 +544,6 @@ export function KadiArena() {
     ]
   );
 
-  // Presentation-aware bot turn scheduler
   useEffect(() => {
     if (
       gameState === null ||
@@ -546,7 +573,6 @@ export function KadiArena() {
     return () => window.clearTimeout(timer);
   }, [introPhase, gameState, commitGameAction, use3DRenderer, webglLost]);
 
-  // Transient UI cleanup timers
   useEffect(() => {
     if (!callout) return;
     const timer = window.setTimeout(() => setCallout(null), 1950);
@@ -574,7 +600,6 @@ export function KadiArena() {
     return () => window.clearTimeout(timer);
   }, [introPhase, flyingCards, shockwaves]);
 
-  // Match lifecycle handlers
   const startFreshMatch = useCallback(
     (
       nextCount: ArenaPlayerCount = prefs.playerCount,
@@ -647,7 +672,6 @@ export function KadiArena() {
     setSelectedCardIds([]);
   }, [clearCues, resetIntro]);
 
-  // Player action handlers
   const nextLocalActionId = (prefix: string) => {
     actionSeqRef.current += 1;
     return `local-${prefix}-${actionSeqRef.current}`;
@@ -733,7 +757,6 @@ export function KadiArena() {
     updatePrefs({ handSortMode: HAND_SORT_ORDER[(idx + 1) % HAND_SORT_ORDER.length]! });
   }, [prefs.handSortMode, updatePrefs]);
 
-  // Modular keyboard shortcuts hook
   useArenaKeyboard({
     isSetupOpen,
     isIntroPlaying,
@@ -755,7 +778,6 @@ export function KadiArena() {
     onCycleHandSort: handleCycleHandSort
   });
 
-  // Rules, audio & Match Trace QA handlers
   const handleApplyPreset = (presetId: GameModePresetId, startIfActive = true) => {
     const preset = GAME_MODE_PRESETS[presetId];
     setActivePreset(presetId);
@@ -928,12 +950,12 @@ export function KadiArena() {
         canLocalSelectSuit={canLocalChooseSuit}
         flyingCards={flyingCards}
         shockwaves={shockwaves}
-        onDrawClick={isLocalTurn ? handleDraw : undefined}
+        onDrawClick={isLocalTurn && !canLocalChooseSuit ? handleDraw : undefined}
         onSelectSuit={handleSelect3DTotem}
         onContextLost={handleWebGLContextLost}
         onContextRestored={handleWebGLContextRestored}
         onStatsUpdate={setPerfStats}
-        onAutoDowngradeQuality={handleAutoDowngradeQuality}
+        onAutoDowngradeQuality={handleLowFpsDetected}
         onRetry3D={handleRetry3DEngine}
         onRestore3D={handleRestoreOrRemount3D}
         onSwitchTo2D={() => {
@@ -1010,13 +1032,20 @@ export function KadiArena() {
               isIntroPlaying={isIntroPlaying}
               accentColor={accentColor}
               use3DRenderer={use3DRenderer}
+              webglAvailable={webglAvailable}
               targetFov={prefs.targetFov}
               muted={prefs.muted}
+              settingsOpen={showSettings}
+              isFullscreen={orientation.isFullscreen}
+              canFullscreen={orientation.canFullscreen}
               onZoomIn={() => updatePrefs({ targetFov: prefs.targetFov - 4 })}
               onResetFov={() => updatePrefs({ targetFov: DEFAULT_FOV })}
               onZoomOut={() => updatePrefs({ targetFov: prefs.targetFov + 4 })}
               onOpenRules={() => setShowRulesModal(true)}
               onToggleMute={handleToggleMute}
+              onToggleRenderer={handleToggleRenderer}
+              onToggleOrientation={() => void orientation.toggleOrientation()}
+              onToggleFullscreen={() => void orientation.toggleFullscreen()}
               onOpenSetup={handleReturnToSetup}
               onRematch={() => startFreshMatch()}
               onToggleSettings={() => setShowSettings((prev) => !prev)}
@@ -1031,7 +1060,10 @@ export function KadiArena() {
               use3DRenderer={use3DRenderer}
               inspectCamera={inspectCamera}
               showDirectionDebug={showDirectionDebug}
+              isFullscreen={orientation.isFullscreen}
+              canFullscreen={orientation.canFullscreen}
               traceMeta={traceMeta}
+              onClose={() => setShowSettings(false)}
               onUpdatePrefs={updatePrefs}
               onSelectSkin={(skin) => {
                 audioDirector.unlock();
@@ -1046,13 +1078,24 @@ export function KadiArena() {
               onPatchRules={(patch) => handleUpdateCustomRule(patch, true)}
               onToggleInspectCamera={() => setInspectCamera((v) => !v)}
               onToggleDirectionDebug={() => setShowDirectionDebug((d) => !d)}
+              onChangeOrientation={(mode) =>
+                void orientation.applyOrientationPreference(mode)
+              }
+              onToggleFullscreen={() => void orientation.toggleFullscreen()}
               onVerifyTrace={handleVerifyMatchTrace}
               onCopyTrace={() => void handleCopyMatchTrace()}
               onDownloadTrace={handleDownloadMatchTrace}
             />
 
             {/* Center Stage */}
-            <div className="pointer-events-none relative z-20 flex flex-1 flex-col items-center justify-start px-4 pt-1">
+            <div
+              className={[
+                "pointer-events-none relative z-20 flex flex-1 flex-col items-center justify-start",
+                viewport.isCompactLandscape
+                  ? "gap-1 px-2 pt-0.5"
+                  : "gap-1.5 px-3 pt-1 md:gap-2 md:px-4"
+              ].join(" ")}
+            >
               {!isIntroPlaying && (
                 <GameActivityFeed
                   entries={activityEntries}
@@ -1073,9 +1116,86 @@ export function KadiArena() {
                   stats={perfStats}
                   highQuality={prefs.highQuality}
                   activeAnimations={flyingCards.length + shockwaves.length}
+                  onToggleQuality={() => {
+                    const nextQuality = !prefs.highQuality;
+                    updatePrefs({ highQuality: nextQuality });
+                    if (!nextQuality) {
+                      setShowLowFpsPrompt(false);
+                    }
+                  }}
                   onSimulateContextLoss={handleSimulateContextLoss}
                   onSwitchTo2D={() => updatePrefs({ renderMode: "2D" })}
                 />
+              )}
+
+              {/* Player-Choice Low-FPS Advisory Banner */}
+              <AnimatePresence>
+                {!isIntroPlaying &&
+                  use3DRenderer &&
+                  prefs.highQuality &&
+                  showLowFpsPrompt && (
+                    <motion.div
+                      role="status"
+                      initial={prefs.reducedMotion ? false : { opacity: 0, y: -8 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={prefs.reducedMotion ? undefined : { opacity: 0, y: -8 }}
+                      className="pointer-events-auto flex max-w-[92vw] flex-wrap items-center justify-center gap-2 rounded-2xl border border-amber-400/55 bg-[#12161E]/95 px-3.5 py-2 text-[11px] shadow-2xl backdrop-blur-md"
+                    >
+                      <span className="inline-flex items-center gap-1.5 font-semibold text-amber-200">
+                        <Gauge className="h-3.5 w-3.5 text-amber-300" />
+                        Low frame rate detected on High Graphics.
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            updatePrefs({ highQuality: false });
+                            setShowLowFpsPrompt(false);
+                            setCallout({
+                              id: `low-fx-${Date.now()}`,
+                              title: "LOW-FX GRAPHICS ENABLED",
+                              subtitle: "Switch back to High anytime in Settings",
+                              tone: "cyan",
+                              createdAtMs: performance.now()
+                            });
+                          }}
+                          className="rounded-lg bg-[#C49A52] px-2.5 py-1 text-[10px] font-black text-neutral-950 transition hover:bg-[#E6C987]"
+                        >
+                          Switch to Low-FX
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setShowLowFpsPrompt(false)}
+                          className="rounded-lg border border-white/15 bg-black/45 px-2.5 py-1 text-[10px] font-bold text-neutral-200 transition hover:border-[#E6C987] hover:text-white"
+                        >
+                          Keep High
+                        </button>
+                      </div>
+                    </motion.div>
+                  )}
+              </AnimatePresence>
+
+              {/* Non-Blocking Mobile Rotation Prompt (when browser can't lock hardware) */}
+              <MobileOrientationPrompt
+                open={!isIntroPlaying && orientation.needsManualRotate}
+                targetOrientation={orientation.targetOrientation}
+                reducedMotion={prefs.reducedMotion}
+                onSwitchToAuto={() =>
+                  void orientation.applyOrientationPreference("AUTO")
+                }
+                onDismiss={orientation.dismissRotatePrompt}
+              />
+
+              {/* Quick 1-Tap Re-Lock Pill when Orbit Inspect Camera is active */}
+              {use3DRenderer && inspectCamera && !isIntroPlaying && (
+                <button
+                  type="button"
+                  onClick={() => setInspectCamera(false)}
+                  className="pointer-events-auto inline-flex items-center gap-1.5 rounded-full border border-emerald-400/55 bg-emerald-950/85 px-3 py-1 text-[10px] font-bold text-emerald-200 shadow-lg backdrop-blur-md transition hover:bg-emerald-900"
+                >
+                  <Camera className="h-3 w-3" />
+                  Orbit Inspect Active · Tap to Lock
+                </button>
               )}
 
               <AnimatePresence>
@@ -1087,7 +1207,7 @@ export function KadiArena() {
                     exit={prefs.reducedMotion ? undefined : { opacity: 0, scale: 0.94, y: -10 }}
                     transition={{ duration: 0.18 }}
                     className={[
-                      "flex items-center gap-3 rounded-2xl border px-5 py-2 text-center shadow-2xl backdrop-blur-md",
+                      "flex max-w-[92vw] items-center gap-2 rounded-2xl border px-3.5 py-1.5 text-center shadow-2xl backdrop-blur-md md:gap-3 md:px-5 md:py-2",
                       callout.tone === "crimson"
                         ? "border-rose-400/75 bg-rose-950/88 text-rose-100"
                         : callout.tone === "cyan"
@@ -1097,11 +1217,11 @@ export function KadiArena() {
                             : "border-[#E6C987]/80 bg-[#17191C]/90 text-[#F5EFE3]"
                     ].join(" ")}
                   >
-                    <span className="text-sm font-black tracking-wider">
+                    <span className="text-xs font-black tracking-wider md:text-sm">
                       {callout.title}
                     </span>
                     {callout.subtitle && (
-                      <span className="border-l border-white/20 pl-3 text-xs text-white/85">
+                      <span className="border-l border-white/20 pl-2 text-[11px] text-white/85 md:pl-3 md:text-xs">
                         {callout.subtitle}
                       </span>
                     )}
@@ -1128,7 +1248,7 @@ export function KadiArena() {
               />
 
               {/* Floating Social Reactions */}
-              <div className="pointer-events-none absolute right-5 bottom-4 flex flex-col items-end gap-1.5">
+              <div className="pointer-events-none absolute right-[max(0.75rem,env(safe-area-inset-right))] bottom-2 flex flex-col items-end gap-1.5 md:right-5 md:bottom-4">
                 <AnimatePresence>
                   {reactions.map((r) => (
                     <motion.div

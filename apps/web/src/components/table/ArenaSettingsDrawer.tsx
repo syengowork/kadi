@@ -15,8 +15,11 @@ import {
   Copy,
   Download,
   FileCheck2,
+  Maximize2,
+  Minimize2,
   Monitor,
   Radio,
+  Smartphone,
   Sparkles,
   Volume2,
   VolumeX,
@@ -31,7 +34,8 @@ import {
   type ArenaPreferences,
   DEFAULT_FOV,
   MAX_FOV,
-  MIN_FOV
+  MIN_FOV,
+  type MobileOrientationPreference
 } from "@/hooks/useArenaPreferences";
 import type { ArenaPlayerCount } from "./PreMatchSetupModal";
 
@@ -57,6 +61,15 @@ const HOLO_OPTIONS: readonly {
   { id: "OFF", label: "OFF" }
 ];
 
+const ORIENTATION_OPTIONS: readonly {
+  readonly id: MobileOrientationPreference;
+  readonly label: string;
+}[] = [
+  { id: "AUTO", label: "AUTO" },
+  { id: "LANDSCAPE", label: "WIDE" },
+  { id: "PORTRAIT", label: "TALL" }
+];
+
 export interface MatchTraceSummary {
   readonly matchId: string;
   readonly actionCount: number;
@@ -74,6 +87,8 @@ export interface ArenaSettingsDrawerProps {
   readonly use3DRenderer: boolean;
   readonly inspectCamera: boolean;
   readonly showDirectionDebug: boolean;
+  readonly isFullscreen?: boolean;
+  readonly canFullscreen?: boolean;
   readonly traceMeta?: MatchTraceSummary | null;
   readonly onClose?: () => void;
   readonly onUpdatePrefs: (patch: Partial<Omit<ArenaPreferences, "version">>) => void;
@@ -83,6 +98,8 @@ export interface ArenaSettingsDrawerProps {
   readonly onPatchRules?: (patch: Partial<RulesConfig>) => void;
   readonly onToggleInspectCamera: () => void;
   readonly onToggleDirectionDebug: () => void;
+  readonly onChangeOrientation?: (mode: MobileOrientationPreference) => void;
+  readonly onToggleFullscreen?: () => void;
   readonly onVerifyTrace?: () => void;
   readonly onCopyTrace?: () => void;
   readonly onDownloadTrace?: () => void;
@@ -99,6 +116,8 @@ export function ArenaSettingsDrawer({
   use3DRenderer,
   inspectCamera,
   showDirectionDebug,
+  isFullscreen = false,
+  canFullscreen = false,
   traceMeta = null,
   onClose,
   onUpdatePrefs,
@@ -108,6 +127,8 @@ export function ArenaSettingsDrawer({
   onPatchRules,
   onToggleInspectCamera,
   onToggleDirectionDebug,
+  onChangeOrientation,
+  onToggleFullscreen,
   onVerifyTrace,
   onCopyTrace,
   onDownloadTrace
@@ -135,7 +156,7 @@ export function ArenaSettingsDrawer({
           initial={prefs.reducedMotion ? false : { opacity: 0, y: -12 }}
           animate={{ opacity: 1, y: 0 }}
           exit={prefs.reducedMotion ? undefined : { opacity: 0, y: -12 }}
-          className="absolute top-14 right-2.5 z-40 flex max-h-[78dvh] w-[min(20.5rem,calc(100vw-1.25rem))] flex-col gap-3.5 overflow-y-auto rounded-2xl border border-[#C49A52]/40 bg-[#12151B]/96 p-4 text-xs shadow-2xl backdrop-blur-lg md:top-16 md:right-4"
+          className="absolute top-14 right-[max(0.625rem,env(safe-area-inset-right))] z-40 flex max-h-[78dvh] w-[min(20.5rem,calc(100vw-1.25rem))] flex-col gap-3.5 overflow-y-auto rounded-2xl border border-[#C49A52]/40 bg-[#12151B]/96 p-4 text-xs shadow-2xl backdrop-blur-lg md:top-16 md:right-4"
         >
           {/* Drawer Header */}
           <div className="flex items-center justify-between gap-2">
@@ -198,10 +219,10 @@ export function ArenaSettingsDrawer({
             </div>
           )}
 
-          {/* Graphics, Hologram, Camera & Audio (Top priority in Online mode) */}
+          {/* Graphics, Hologram, Camera, Orientation & Audio */}
           <div className="flex flex-col gap-2.5 border-t border-white/10 pt-3">
             <span className="text-[10px] font-bold uppercase tracking-widest text-[#E6C987]">
-              Graphics, Hologram &amp; Camera
+              Graphics, Display &amp; Camera
             </span>
 
             {/* 3D / 2D Renderer */}
@@ -320,6 +341,60 @@ export function ArenaSettingsDrawer({
               </>
             )}
 
+            {/* Screen Orientation Preference (Auto / Landscape / Portrait) */}
+            {onChangeOrientation && (
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1 text-neutral-300">
+                  <Smartphone className="h-3 w-3 text-emerald-400" />
+                  Orientation
+                </span>
+                <div className="flex gap-1">
+                  {ORIENTATION_OPTIONS.map((opt) => {
+                    const active = prefs.mobileOrientation === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => onChangeOrientation(opt.id)}
+                        className={[
+                          "rounded-md px-2 py-1 font-mono text-[10px] font-bold transition",
+                          active
+                            ? "bg-emerald-400 text-neutral-950"
+                            : "bg-neutral-800 text-neutral-300 hover:bg-neutral-700"
+                        ].join(" ")}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* Fullscreen Toggle */}
+            {canFullscreen && onToggleFullscreen && (
+              <div className="flex items-center justify-between">
+                <span className="text-neutral-300">Fullscreen</span>
+                <button
+                  type="button"
+                  onClick={onToggleFullscreen}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-neutral-800 px-2.5 py-1 font-mono font-bold text-[#E6C987] transition hover:border-[#E6C987]/50"
+                >
+                  {isFullscreen ? (
+                    <>
+                      <Minimize2 className="h-3 w-3" />
+                      EXIT
+                    </>
+                  ) : (
+                    <>
+                      <Maximize2 className="h-3 w-3" />
+                      ENTER
+                    </>
+                  )}
+                </button>
+              </div>
+            )}
+
             {/* Sound Volume */}
             <div className="flex items-center justify-between gap-2 pt-0.5">
               <button
@@ -364,7 +439,7 @@ export function ArenaSettingsDrawer({
             </div>
           </div>
 
-          {/* Character Skin (Live synced in online rooms too) */}
+          {/* Character Skin */}
           <div className="flex flex-col gap-1.5 border-t border-white/10 pt-3">
             <span className="text-[10px] font-bold uppercase tracking-widest text-[#E6C987]">
               Your Character Skin {isOnline ? "(Live Sync)" : ""}
@@ -514,7 +589,7 @@ export function ArenaSettingsDrawer({
             </>
           )}
 
-          {/* Diagnostics (Shared Solo & Online) */}
+          {/* Diagnostics */}
           <div className="flex flex-col gap-2 border-t border-white/10 pt-3">
             <span className="text-[10px] font-bold uppercase tracking-widest text-[#E6C987]">
               Diagnostics
