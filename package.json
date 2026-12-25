@@ -1,0 +1,25 @@
+{
+  "name": "kadi-monorepo",
+  "private": true,
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "overrides": {
+    "@types/three": "0.187.0"
+  },
+  "scripts": {
+    "dev": "concurrently -n web,server -c cyan,magenta \"npm run dev -w @kadi/web\" \"npm run dev -w @kadi/server\"",
+    "dev:web": "npm run dev -w @kadi/web",
+    "dev:server": "npm run dev -w @kadi/server",
+    "test:engine": "npm run test -w @kadi/game-engine",
+    "test:engine:watch": "npm run test:watch -w @kadi/game-engine",
+    "generate:cards": "tsx --tsconfig tools/card-assets/tsconfig.json tools/card-assets/export-textures.ts",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "build": "npm run build -w @kadi/web && npm run build -w @kadi/server",
+    "test:e2e": "npm run test:e2e -w @kadi/web",
+    "test:e2e:ui": "npm run test:e2e:ui -w @kadi/web",
+    "test:shared": "npm run test -w @kadi/shared",
+    "test:server": "npm run test -w @kadi/server"
+  }
+}

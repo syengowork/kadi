@@ -1,0 +1,14 @@
+services:
+  - type: web
+    name: kadi-server
+    runtime: node
+    plan: free
+    region: frankfurt
+    buildCommand: npm ci && npm run build -w @kadi/server
+    startCommand: npm run start -w @kadi/server
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: CORS_ORIGIN
+        sync: false
