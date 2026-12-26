@@ -7,15 +7,18 @@ import {
 import { useCallback, useSyncExternalStore } from "react";
 import * as THREE from "three";
 import {
-  ARENA_PALETTE,
-  SUIT_THEMES,
-  getCardTheme
+  MONARCH_PALETTE,
+  MONARCH_SUIT_PRINT,
+  SUIT_THEMES
 } from "@/components/cards/card-tokens";
 
-export const CARD_BACK_TEXTURE_URL = "/textures/cards/backs/kadi_back.webp";
+/** Bump whenever `npm run generate:cards` outputs revised card artwork. */
+export const CARD_TEXTURE_VERSION = "monarch-1";
+
+export const CARD_BACK_TEXTURE_URL = `/textures/cards/backs/kadi_back.webp?v=${CARD_TEXTURE_VERSION}`;
 
 export function getCardFaceTextureUrl(card: Card): string {
-  return `/textures/cards/faces/${card.id.toLowerCase()}.webp`;
+  return `/textures/cards/faces/${card.id.toLowerCase()}.webp?v=${CARD_TEXTURE_VERSION}`;
 }
 
 export type CardTextureStatus = "loading" | "ready" | "error";
@@ -62,6 +65,10 @@ function configureCardTexture(texture: THREE.Texture): THREE.Texture {
   return texture;
 }
 
+/**
+ * Instant Nairobi Monarch Warm Ivory fallback painted while the high-res WebP streams in,
+ * preventing any dark-mode flash on 3D cards.
+ */
 function createInstantCardFaceFallbackCanvas(card: Card): HTMLCanvasElement {
   const canvas = document.createElement("canvas");
   canvas.width = FALLBACK_W;
@@ -70,32 +77,48 @@ function createInstantCardFaceFallbackCanvas(card: Card): HTMLCanvasElement {
 
   if (!ctx) return canvas;
 
-  const theme = getCardTheme(card);
-  const rankText = isJokerCard(card) ? "★" : card.rank;
-  const suitSymbol = isJokerCard(card)
-    ? "+5"
-    : SUIT_THEMES[card.suit as Suit].symbol;
+  const isJoker = isJokerCard(card);
+  const inkColor = isJoker
+    ? card.jokerColor === "RED"
+      ? MONARCH_PALETTE.inkCrimson
+      : MONARCH_PALETTE.inkObsidian
+    : MONARCH_SUIT_PRINT[card.suit as Suit].ink;
+  const jewelColor = isJoker
+    ? card.jokerColor === "RED"
+      ? MONARCH_PALETTE.jewelHearts
+      : MONARCH_PALETTE.jokerViolet
+    : MONARCH_SUIT_PRINT[card.suit as Suit].jewel;
 
+  const rankText = isJoker ? "JK" : card.rank;
+  const suitSymbol = isJoker ? "+5" : SUIT_THEMES[card.suit as Suit].symbol;
+
+  // Warm Ivory Paper Stock
   const grad = ctx.createLinearGradient(0, 0, FALLBACK_W, FALLBACK_H);
-  grad.addColorStop(0, theme.bgTop);
-  grad.addColorStop(1, theme.bgBottom);
+  grad.addColorStop(0, MONARCH_PALETTE.ivoryHighlight);
+  grad.addColorStop(0.55, MONARCH_PALETTE.ivoryPaper);
+  grad.addColorStop(1, "#EBE0CC");
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, FALLBACK_W, FALLBACK_H);
 
-  ctx.strokeStyle = theme.border;
-  ctx.lineWidth = 8;
-  ctx.strokeRect(10, 10, FALLBACK_W - 20, FALLBACK_H - 20);
+  // Antique Brass Rim
+  ctx.strokeStyle = MONARCH_PALETTE.brass;
+  ctx.lineWidth = 6;
+  ctx.strokeRect(6, 6, FALLBACK_W - 12, FALLBACK_H - 12);
+
+  // Subtle Inner Brass Hairline
+  ctx.strokeStyle = "rgba(179, 139, 78, 0.45)";
+  ctx.lineWidth = 2;
+  ctx.strokeRect(28, 28, FALLBACK_W - 56, FALLBACK_H - 56);
 
   const drawIndex = () => {
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.fillStyle = ARENA_PALETTE.ivory;
-    ctx.font = `900 ${rankText.length > 1 ? 58 : 70}px 'Segoe UI', system-ui, sans-serif`;
-    ctx.fillText(rankText, 72, 92);
+    ctx.fillStyle = inkColor;
+    ctx.font = `800 ${rankText.length > 1 ? 52 : 64}px 'Cinzel', Georgia, serif`;
+    ctx.fillText(rankText, 56, 86);
 
-    ctx.fillStyle = theme.accent;
-    ctx.font = "900 48px 'Segoe UI', system-ui, sans-serif";
-    ctx.fillText(suitSymbol, 72, 152);
+    ctx.font = "800 40px 'Cinzel', Georgia, serif";
+    ctx.fillText(suitSymbol, 56, 142);
   };
 
   drawIndex();
@@ -105,27 +128,33 @@ function createInstantCardFaceFallbackCanvas(card: Card): HTMLCanvasElement {
   drawIndex();
   ctx.restore();
 
+  // Center Monarch Seal Placeholder
+  ctx.strokeStyle = "rgba(179, 139, 78, 0.65)";
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.arc(FALLBACK_W / 2, FALLBACK_H / 2, 118, 0, Math.PI * 2);
+  ctx.stroke();
+
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  ctx.fillStyle = theme.accent;
-  ctx.font = "900 180px 'Segoe UI', system-ui, sans-serif";
-  ctx.fillText(
-    isJokerCard(card) ? "★" : suitSymbol,
-    FALLBACK_W / 2,
-    FALLBACK_H / 2 - 20
-  );
+  ctx.fillStyle = inkColor;
+  ctx.font = "800 156px 'Cinzel', Georgia, serif";
+  ctx.fillText(isJoker ? "★" : suitSymbol, FALLBACK_W / 2, FALLBACK_H / 2 - 8);
 
-  ctx.fillStyle = theme.highlight;
-  ctx.font = "900 62px 'Segoe UI', system-ui, sans-serif";
+  ctx.fillStyle = jewelColor;
+  ctx.font = "800 44px 'Cinzel', Georgia, serif";
   ctx.fillText(
-    isJokerCard(card) ? `${card.jokerColor} +5` : rankText,
+    isJoker ? `${card.jokerColor} +5` : rankText,
     FALLBACK_W / 2,
-    FALLBACK_H / 2 + 125
+    FALLBACK_H / 2 + 128
   );
 
   return canvas;
 }
 
+/**
+ * Instant 180°-symmetric Nairobi Monarch card back fallback (ivory rim + emerald/midnight velvet).
+ */
 function createInstantCardBackFallbackCanvas(): HTMLCanvasElement {
   const canvas = document.createElement("canvas");
   canvas.width = FALLBACK_W;
@@ -133,13 +162,45 @@ function createInstantCardBackFallbackCanvas(): HTMLCanvasElement {
   const ctx = canvas.getContext("2d");
 
   if (ctx) {
-    ctx.fillStyle = ARENA_PALETTE.obsidian;
+    // Ivory print margin
+    ctx.fillStyle = MONARCH_PALETTE.ivoryPaper;
     ctx.fillRect(0, 0, FALLBACK_W, FALLBACK_H);
-    ctx.fillStyle = ARENA_PALETTE.emerald;
-    ctx.fillRect(28, 28, FALLBACK_W - 56, FALLBACK_H - 56);
-    ctx.strokeStyle = ARENA_PALETTE.brass;
-    ctx.lineWidth = 8;
-    ctx.strokeRect(28, 28, FALLBACK_W - 56, FALLBACK_H - 56);
+
+    // Midnight-emerald radial velvet field
+    const radial = ctx.createRadialGradient(
+      FALLBACK_W / 2,
+      FALLBACK_H / 2,
+      30,
+      FALLBACK_W / 2,
+      FALLBACK_H / 2,
+      360
+    );
+    radial.addColorStop(0, MONARCH_PALETTE.backEmeraldBright);
+    radial.addColorStop(0.55, MONARCH_PALETTE.backEmerald);
+    radial.addColorStop(1, MONARCH_PALETTE.backMidnight);
+    ctx.fillStyle = radial;
+    ctx.fillRect(22, 22, FALLBACK_W - 44, FALLBACK_H - 44);
+
+    ctx.strokeStyle = MONARCH_PALETTE.brass;
+    ctx.lineWidth = 5;
+    ctx.strokeRect(22, 22, FALLBACK_W - 44, FALLBACK_H - 44);
+
+    ctx.strokeStyle = "rgba(223, 193, 132, 0.65)";
+    ctx.lineWidth = 2.5;
+    ctx.strokeRect(36, 36, FALLBACK_W - 72, FALLBACK_H - 72);
+
+    // Symmetric center brass diamond crest
+    ctx.beginPath();
+    ctx.moveTo(FALLBACK_W / 2, FALLBACK_H / 2 - 92);
+    ctx.lineTo(FALLBACK_W / 2 + 68, FALLBACK_H / 2);
+    ctx.lineTo(FALLBACK_W / 2, FALLBACK_H / 2 + 92);
+    ctx.lineTo(FALLBACK_W / 2 - 68, FALLBACK_H / 2);
+    ctx.closePath();
+    ctx.fillStyle = MONARCH_PALETTE.backMidnight;
+    ctx.fill();
+    ctx.strokeStyle = MONARCH_PALETTE.brassBright;
+    ctx.lineWidth = 4;
+    ctx.stroke();
   }
 
   return canvas;

@@ -1,5 +1,13 @@
 import type { Metadata, Viewport } from "next";
+import { Cinzel } from "next/font/google";
 import "./globals.css";
+
+const cinzel = Cinzel({
+  subsets: ["latin"],
+  weight: ["600", "700", "800", "900"],
+  variable: "--font-monarch-serif",
+  display: "swap"
+});
 
 export const metadata: Metadata = {
   title: "Kadi — Kenyan Card Game",
@@ -26,7 +34,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en">
+    <html lang="en" className={cinzel.variable}>
       <body className="min-h-dvh bg-[#06080D] text-neutral-100 antialiased">
         {children}
       </body>

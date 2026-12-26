@@ -77,6 +77,7 @@ import {
   GameActivityFeed,
   buildActivityEntries
 } from "./GameActivityFeed";
+import { IOSFullscreenModal } from "./IOSFullscreenModal";
 import { MatchIntroOverlay } from "./MatchIntroOverlay";
 import { MobileOrientationPrompt } from "./MobileOrientationPrompt";
 import {
@@ -197,6 +198,13 @@ export function KadiArena() {
     onChangePreference: (mobileOrientation) => updatePrefs({ mobileOrientation }),
     onNotice: handleOrientationNotice
   });
+
+  const handleToggleFullscreen = useCallback(() => {
+    if (orientation.fullscreenMode === "ios-guide") {
+      setShowSettings(false);
+    }
+    void orientation.toggleFullscreen();
+  }, [orientation]);
 
   useEffect(() => {
     warmCardHttpCache();
@@ -772,7 +780,7 @@ export function KadiArena() {
   }, [prefs.handSortMode, updatePrefs]);
 
   useArenaKeyboard({
-    isSetupOpen,
+    isSetupOpen: isSetupOpen || orientation.showIosFullscreenGuide,
     isIntroPlaying,
     isLocalTurn,
     canLocalChooseSuit,
@@ -780,10 +788,16 @@ export function KadiArena() {
     canPlaySelected: selectedCardIds.length > 0 && liveValidation?.ok === true,
     hasSelectedCards: selectedCardIds.length > 0,
     showRulesModal,
-    showSettings,
+    showSettings: showSettings || orientation.showIosFullscreenGuide,
     onCloseRulesModal: () => setShowRulesModal(false),
     onToggleRulesModal: () => setShowRulesModal((v) => !v),
-    onCloseSettings: () => setShowSettings(false),
+    onCloseSettings: () => {
+      if (orientation.showIosFullscreenGuide) {
+        orientation.closeIosFullscreenGuide();
+      } else {
+        setShowSettings(false);
+      }
+    },
     onSkipIntro: skipIntro,
     onClearSelection: () => setSelectedCardIds([]),
     onPlaySelected: handlePlaySelected,
@@ -973,6 +987,7 @@ export function KadiArena() {
         onRestore3D={handleRestoreOrRemount3D}
         onSwitchTo2D={() => {
           setWebglLost(false);
+          setShowLowFpsPrompt(false);
           updatePrefs({ renderMode: "2D" });
         }}
       />
@@ -1061,7 +1076,10 @@ export function KadiArena() {
                       }
                     }}
                     onSimulateContextLoss={handleSimulateContextLoss}
-                    onSwitchTo2D={() => updatePrefs({ renderMode: "2D" })}
+                    onSwitchTo2D={() => {
+                      setShowLowFpsPrompt(false);
+                      updatePrefs({ renderMode: "2D" });
+                    }}
                   />
                 ) : null
               }
@@ -1069,7 +1087,7 @@ export function KadiArena() {
                 updatePrefs({ showActivityFeed: !prefs.showActivityFeed })
               }
               onToggleOrientation={() => void orientation.toggleOrientation()}
-              onToggleFullscreen={() => void orientation.toggleFullscreen()}
+              onToggleFullscreen={handleToggleFullscreen}
               onToggleSettings={() => setShowSettings((prev) => !prev)}
             />
 
@@ -1106,7 +1124,7 @@ export function KadiArena() {
               onChangeOrientation={(mode) =>
                 void orientation.applyOrientationPreference(mode)
               }
-              onToggleFullscreen={() => void orientation.toggleFullscreen()}
+              onToggleFullscreen={handleToggleFullscreen}
               onVerifyTrace={handleVerifyMatchTrace}
               onCopyTrace={() => void handleCopyMatchTrace()}
               onDownloadTrace={handleDownloadMatchTrace}
@@ -1129,6 +1147,7 @@ export function KadiArena() {
                   activeSuit={publicView.activeSuit}
                   reducedMotion={prefs.reducedMotion}
                   compact={viewport.isCompactLandscape}
+                  ultraCompact={viewport.isUltraCompactLandscape}
                 />
               )}
 
@@ -1326,6 +1345,12 @@ export function KadiArena() {
             />
           </>
         )}
+
+      <IOSFullscreenModal
+        open={orientation.showIosFullscreenGuide}
+        reducedMotion={prefs.reducedMotion}
+        onClose={orientation.closeIosFullscreenGuide}
+      />
 
       <DynamicRulesModal
         open={showRulesModal}

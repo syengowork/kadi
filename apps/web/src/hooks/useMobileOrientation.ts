@@ -21,6 +21,16 @@ interface WebkitFullscreenDocument extends Document {
   webkitExitFullscreen?: () => Promise<void> | void;
 }
 
+interface NavigatorWithStandalone extends Navigator {
+  readonly standalone?: boolean;
+}
+
+export type FullscreenCapabilityMode =
+  | "native"
+  | "ios-guide"
+  | "standalone"
+  | "unsupported";
+
 export interface UseMobileOrientationParams {
   readonly preference: MobileOrientationPreference;
   readonly viewport: ArenaViewportInfo;
@@ -30,12 +40,16 @@ export interface UseMobileOrientationParams {
 
 export interface MobileOrientationController {
   readonly isFullscreen: boolean;
+  readonly isStandalonePwa: boolean;
+  readonly fullscreenMode: FullscreenCapabilityMode;
   readonly canFullscreen: boolean;
+  readonly showIosFullscreenGuide: boolean;
   readonly needsManualRotate: boolean;
   readonly targetOrientation: "LANDSCAPE" | "PORTRAIT" | null;
   readonly applyOrientationPreference: (next: MobileOrientationPreference) => Promise<void>;
   readonly toggleOrientation: () => Promise<void>;
   readonly toggleFullscreen: () => Promise<void>;
+  readonly closeIosFullscreenGuide: () => void;
   readonly dismissRotatePrompt: () => void;
 }
 
@@ -52,7 +66,21 @@ function getFullscreenElement(): Element | null {
   return doc.fullscreenElement ?? doc.webkitFullscreenElement ?? null;
 }
 
-function detectFullscreenSupport(): boolean {
+function detectStandalonePwa(): boolean {
+  if (typeof window === "undefined") return false;
+  const nav = navigator as NavigatorWithStandalone;
+  if (nav.standalone === true) return true;
+  if (
+    typeof window.matchMedia === "function" &&
+    (window.matchMedia("(display-mode: standalone)").matches ||
+      window.matchMedia("(display-mode: fullscreen)").matches)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function detectNativeFullscreenSupport(): boolean {
   if (typeof document === "undefined") return false;
   const doc = document as WebkitFullscreenDocument;
   const el = document.documentElement as WebkitFullscreenElement;
@@ -61,6 +89,18 @@ function detectFullscreenSupport(): boolean {
     (doc.webkitFullscreenEnabled === true &&
       typeof el.webkitRequestFullscreen === "function")
   );
+}
+
+function detectIPhoneBrowser(): boolean {
+  if (typeof navigator === "undefined") return false;
+  return /iPhone|iPod/i.test(navigator.userAgent);
+}
+
+function detectFullscreenMode(): FullscreenCapabilityMode {
+  if (detectStandalonePwa()) return "standalone";
+  if (detectNativeFullscreenSupport()) return "native";
+  if (detectIPhoneBrowser()) return "ios-guide";
+  return "unsupported";
 }
 
 async function enterEdgeToEdgeFullscreen(): Promise<boolean> {
@@ -112,13 +152,21 @@ export function useMobileOrientation({
   onChangePreference,
   onNotice
 }: UseMobileOrientationParams): MobileOrientationController {
-  const [canFullscreen] = useState<boolean>(() => detectFullscreenSupport());
+  const [fullscreenMode] = useState<FullscreenCapabilityMode>(() =>
+    detectFullscreenMode()
+  );
   const [isFullscreen, setIsFullscreen] = useState<boolean>(
     () => getFullscreenElement() !== null
   );
+  const [showIosFullscreenGuide, setShowIosFullscreenGuide] =
+    useState<boolean>(false);
   const [dismissedMismatchKey, setDismissedMismatchKey] = useState<string | null>(
     null
   );
+
+  const isStandalonePwa = fullscreenMode === "standalone";
+  const canFullscreen =
+    fullscreenMode === "native" || fullscreenMode === "ios-guide";
 
   useEffect(() => {
     const handleFsChange = () => {
@@ -139,6 +187,13 @@ export function useMobileOrientation({
   const toggleFullscreen = useCallback(async () => {
     if (typeof document === "undefined") return;
 
+    if (fullscreenMode === "ios-guide") {
+      setShowIosFullscreenGuide(true);
+      return;
+    }
+
+    if (fullscreenMode !== "native") return;
+
     if (getFullscreenElement() !== null) {
       await exitEdgeToEdgeFullscreen();
       try {
@@ -151,12 +206,9 @@ export function useMobileOrientation({
 
     const entered = await enterEdgeToEdgeFullscreen();
     if (!entered) {
-      onNotice?.(
-        "FULLSCREEN",
-        "Add Kadi to your Home Screen for edge-to-edge fullscreen on this device"
-      );
+      setShowIosFullscreenGuide(true);
     }
-  }, [onNotice]);
+  }, [fullscreenMode]);
 
   const applyOrientationPreference = useCallback(
     async (next: MobileOrientationPreference) => {
@@ -178,8 +230,9 @@ export function useMobileOrientation({
       const lockTarget: OrientationLockTarget =
         next === "LANDSCAPE" ? "landscape" : "portrait";
 
-      // Android Chrome/Firefox require Fullscreen before ScreenOrientation.lock() succeeds
-      await enterEdgeToEdgeFullscreen();
+      if (fullscreenMode === "native") {
+        await enterEdgeToEdgeFullscreen();
+      }
 
       if (orientation && typeof orientation.lock === "function") {
         try {
@@ -193,7 +246,7 @@ export function useMobileOrientation({
           );
           return;
         } catch {
-          // Fall through to graceful rotation guidance (e.g. iOS Safari or desktop)
+          // Fall through to rotation guidance on iOS Safari / desktop
         }
       }
 
@@ -213,7 +266,7 @@ export function useMobileOrientation({
         );
       }
     },
-    [onChangePreference, onNotice, viewport.isPortrait]
+    [fullscreenMode, onChangePreference, onNotice, viewport.isPortrait]
   );
 
   const toggleOrientation = useCallback(async () => {
@@ -243,14 +296,22 @@ export function useMobileOrientation({
     }
   }, [currentMismatchKey]);
 
+  const closeIosFullscreenGuide = useCallback(() => {
+    setShowIosFullscreenGuide(false);
+  }, []);
+
   return {
-    isFullscreen,
+    isFullscreen: isFullscreen || isStandalonePwa,
+    isStandalonePwa,
+    fullscreenMode,
     canFullscreen,
+    showIosFullscreenGuide,
     needsManualRotate,
     targetOrientation: mismatchTarget,
     applyOrientationPreference,
     toggleOrientation,
     toggleFullscreen,
+    closeIosFullscreenGuide,
     dismissRotatePrompt
   };
 }

@@ -35,7 +35,7 @@ export interface ArenaTopHudProps {
   readonly players: readonly PublicPlayerView[];
   readonly localPlayerId: string;
   readonly publicView: PublicGameView;
-  readonly topDiscard: Card;
+  readonly topDiscard?: Card;
   readonly playerSkins: Readonly<Record<string, CharacterSkinId>>;
   readonly visualActivePlayerId: string;
   readonly isIntroPlaying: boolean;
@@ -57,6 +57,7 @@ export interface ArenaTopHudProps {
 /**
  * Minimalist Arena Top HUD:
  * - Top-Left: CoD Mobile–inspired all-player squad stack (active turn lights up).
+ *   Automatically tightens on ultra-short iPhone Safari landscape screens to prevent feed overlap.
  * - Top-Right: Minimal stopwatch (online) + grouped custom Kadi icon controls,
  *   with the optional 3D performance strip tucked cleanly right underneath them.
  */
@@ -81,7 +82,14 @@ export function ArenaTopHud({
   onToggleSettings,
   onLeaveRoom
 }: ArenaTopHudProps) {
-  const { isCompactLandscape, isMobile, isPortrait } = useArenaViewport();
+  const {
+    isCompactLandscape,
+    isUltraCompactLandscape,
+    isMobile,
+    isPortrait
+  } = useArenaViewport();
+
+  const isDenseUltra = isUltraCompactLandscape && players.length >= 5;
 
   const iconBtnClass = isCompactLandscape
     ? "flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-white/12 bg-[#0B0E14]/72 text-[#E8E0D1] backdrop-blur-sm transition hover:border-[#E6C987]/65 hover:text-[#E6C987]"
@@ -93,12 +101,20 @@ export function ArenaTopHud({
     <header
       className={[
         "pointer-events-none relative z-20 flex w-full items-start justify-between gap-2",
-        "pt-[max(0.4rem,env(safe-area-inset-top))] pr-[max(0.5rem,env(safe-area-inset-right))] pl-[max(0.5rem,env(safe-area-inset-left))]",
-        isCompactLandscape ? "pb-0" : "md:px-4 md:pt-3"
+        "pr-[max(0.5rem,env(safe-area-inset-right))] pl-[max(0.5rem,env(safe-area-inset-left))]",
+        isUltraCompactLandscape
+          ? "pt-[max(0.25rem,env(safe-area-inset-top))] pb-0"
+          : isCompactLandscape
+            ? "pt-[max(0.4rem,env(safe-area-inset-top))] pb-0"
+            : "pt-[max(0.4rem,env(safe-area-inset-top))] md:px-4 md:pt-3"
       ].join(" ")}
     >
       {/* TOP-LEFT: CoD Mobile–Style Squad Roster (Displays ALL Players) */}
-      <div className="pointer-events-none flex flex-col gap-1">
+      <div
+        className={`pointer-events-none flex flex-col ${
+          isUltraCompactLandscape ? "gap-0.5" : "gap-1"
+        }`}
+      >
         {players.map((p, idx) => {
           const isTurn =
             !isIntroPlaying &&
@@ -117,12 +133,18 @@ export function ArenaTopHud({
             <div
               key={p.id}
               className={[
-                "flex items-center gap-1.5 transition-all duration-200",
+                "flex items-center transition-all duration-200",
+                isUltraCompactLandscape ? "gap-1" : "gap-1.5",
                 !p.isConnected ? "opacity-50" : isTurn ? "opacity-100" : "opacity-80"
               ].join(" ")}
             >
               <span
-                className="flex h-5 w-5 shrink-0 items-center justify-center rounded-sm border text-[10px] font-black shadow"
+                className={[
+                  "flex shrink-0 items-center justify-center rounded-sm border font-black shadow",
+                  isUltraCompactLandscape
+                    ? "h-4 w-4 text-[9px]"
+                    : "h-5 w-5 text-[10px]"
+                ].join(" ")}
                 style={{
                   backgroundColor: skin.swatchPrimary,
                   borderColor: isTurn ? badgeColor : `${skin.swatchAccent}66`,
@@ -137,9 +159,13 @@ export function ArenaTopHud({
                 <div
                   className={[
                     "flex items-center gap-1.5 pr-2 transition-colors",
-                    isCompactLandscape
-                      ? "h-[18px] min-w-[116px]"
-                      : "h-[20px] min-w-[132px] sm:min-w-[152px]"
+                    isDenseUltra
+                      ? "h-[14px] min-w-[98px]"
+                      : isUltraCompactLandscape
+                        ? "h-[15px] min-w-[104px]"
+                        : isCompactLandscape
+                          ? "h-[18px] min-w-[116px]"
+                          : "h-[20px] min-w-[132px] sm:min-w-[152px]"
                   ].join(" ")}
                   style={{
                     background: isTurn
@@ -149,7 +175,10 @@ export function ArenaTopHud({
                   }}
                 >
                   <span
-                    className="flex h-full w-4 shrink-0 items-center justify-center font-mono text-[10px] font-black text-neutral-950"
+                    className={[
+                      "flex h-full shrink-0 items-center justify-center font-mono font-black text-neutral-950",
+                      isUltraCompactLandscape ? "w-3.5 text-[9px]" : "w-4 text-[10px]"
+                    ].join(" ")}
                     style={{ backgroundColor: badgeColor }}
                   >
                     {idx + 1}
@@ -157,7 +186,10 @@ export function ArenaTopHud({
 
                   <span
                     className={[
-                      "max-w-[74px] truncate text-[10px] font-bold tracking-tight drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)] sm:max-w-[96px] sm:text-[11px]",
+                      "truncate font-bold tracking-tight drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)]",
+                      isUltraCompactLandscape
+                        ? "max-w-[62px] text-[9.5px]"
+                        : "max-w-[74px] text-[10px] sm:max-w-[96px] sm:text-[11px]",
                       isTurn
                         ? "text-white"
                         : isLocal
@@ -168,7 +200,12 @@ export function ArenaTopHud({
                     {p.nickname}
                   </span>
 
-                  <div className="ml-auto flex items-center gap-1 font-mono text-[10px] font-black">
+                  <div
+                    className={[
+                      "ml-auto flex items-center gap-1 font-mono font-black tabular-nums",
+                      isUltraCompactLandscape ? "text-[9px]" : "text-[10px]"
+                    ].join(" ")}
+                  >
                     {p.hasDeclaredKadi && (
                       <span className="bg-amber-400 px-1 text-[8px] text-neutral-950">
                         KADI
@@ -188,7 +225,11 @@ export function ArenaTopHud({
                   </div>
                 </div>
 
-                <div className="h-[2.5px] w-full overflow-hidden bg-black/55">
+                <div
+                  className={`${
+                    isUltraCompactLandscape ? "h-[2px]" : "h-[2.5px]"
+                  } w-full overflow-hidden bg-black/55`}
+                >
                   <div
                     className="h-full transition-all duration-300"
                     style={{
@@ -207,11 +248,13 @@ export function ArenaTopHud({
           );
         })}
 
-        <div className="pl-0.5 font-mono text-[9px] font-bold tracking-[0.14em] text-neutral-400 drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)]">
-          DECK {publicView.drawPileCount}
-          {publicView.deckCycle > 1 ? ` · C${publicView.deckCycle}` : ""} ·{" "}
-          {publicView.direction === 1 ? "CW ↻" : "CCW ↺"}
-        </div>
+        {!isUltraCompactLandscape && (
+          <div className="pl-0.5 font-mono text-[9px] font-bold tracking-[0.14em] text-neutral-400 drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)] tabular-nums">
+            DECK {publicView.drawPileCount}
+            {publicView.deckCycle > 1 ? ` · C${publicView.deckCycle}` : ""} ·{" "}
+            {publicView.direction === 1 ? "CW ↻" : "CCW ↺"}
+          </div>
+        )}
       </div>
 
       {/* TOP-RIGHT: Icon Row + Docked Perf Monitor Directly Underneath */}
@@ -266,8 +309,10 @@ export function ArenaTopHud({
           {canFullscreen && onToggleFullscreen && (
             <button
               type="button"
-              title={isFullscreen ? "Exit Fullscreen" : "Enter Fullscreen"}
-              aria-label={isFullscreen ? "Exit Fullscreen" : "Enter Fullscreen"}
+              title={isFullscreen ? "Exit Fullscreen" : "Fullscreen / Hide Browser Bars"}
+              aria-label={
+                isFullscreen ? "Exit Fullscreen" : "Enter Fullscreen or Hide Browser Bars"
+              }
               onClick={onToggleFullscreen}
               className={iconBtnClass}
             >

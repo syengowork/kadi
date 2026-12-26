@@ -45,6 +45,7 @@ import {
   GameActivityFeed,
   buildActivityEntries
 } from "@/components/table/GameActivityFeed";
+import { IOSFullscreenModal } from "@/components/table/IOSFullscreenModal";
 import { MobileOrientationPrompt } from "@/components/table/MobileOrientationPrompt";
 import { RoundOverModal } from "@/components/table/RoundOverModal";
 import { SuitRequestPicker } from "@/components/table/SuitRequestPicker";
@@ -285,6 +286,13 @@ export function OnlineKadiArena({
     onChangePreference: (mobileOrientation) => updatePrefs({ mobileOrientation }),
     onNotice: handleOrientationNotice
   });
+
+  const handleToggleFullscreen = useCallback(() => {
+    if (orientation.fullscreenMode === "ios-guide") {
+      setShowSettings(false);
+    }
+    void orientation.toggleFullscreen();
+  }, [orientation]);
 
   const selectedCardIds = useMemo(() => {
     if (rawSelectedCardIds.length === 0) return rawSelectedCardIds;
@@ -731,7 +739,7 @@ export function OnlineKadiArena({
   }, [prefs.handSortMode, updatePrefs]);
 
   useArenaKeyboard({
-    isSetupOpen: showExitConfirm,
+    isSetupOpen: showExitConfirm || orientation.showIosFullscreenGuide,
     isIntroPlaying: false,
     isLocalTurn,
     canLocalChooseSuit,
@@ -739,11 +747,14 @@ export function OnlineKadiArena({
     canPlaySelected: selectedCardIds.length > 0 && liveValidation?.ok === true,
     hasSelectedCards: selectedCardIds.length > 0,
     showRulesModal,
-    showSettings: showSettings || showExitConfirm,
+    showSettings:
+      showSettings || showExitConfirm || orientation.showIosFullscreenGuide,
     onCloseRulesModal: () => setShowRulesModal(false),
     onToggleRulesModal: () => setShowRulesModal((v) => !v),
     onCloseSettings: () => {
-      if (showExitConfirm) {
+      if (orientation.showIosFullscreenGuide) {
+        orientation.closeIosFullscreenGuide();
+      } else if (showExitConfirm) {
         setShowExitConfirm(false);
       } else {
         setShowSettings(false);
@@ -841,6 +852,7 @@ export function OnlineKadiArena({
         }}
         onSwitchTo2D={() => {
           setWebglLost(false);
+          setShowLowFpsPrompt(false);
           updatePrefs({ renderMode: "2D" });
         }}
       />
@@ -886,7 +898,10 @@ export function OnlineKadiArena({
               onSimulateContextLoss={() => {
                 contextActionsRef.current?.simulateLoseContext();
               }}
-              onSwitchTo2D={() => updatePrefs({ renderMode: "2D" })}
+              onSwitchTo2D={() => {
+                setShowLowFpsPrompt(false);
+                updatePrefs({ renderMode: "2D" });
+              }}
             />
           ) : null
         }
@@ -894,7 +909,7 @@ export function OnlineKadiArena({
           updatePrefs({ showActivityFeed: !prefs.showActivityFeed })
         }
         onToggleOrientation={() => void orientation.toggleOrientation()}
-        onToggleFullscreen={() => void orientation.toggleFullscreen()}
+        onToggleFullscreen={handleToggleFullscreen}
         onToggleSettings={() => setShowSettings((prev) => !prev)}
         onLeaveRoom={() => {
           setShowSettings(false);
@@ -930,7 +945,7 @@ export function OnlineKadiArena({
         onChangeOrientation={(mode) =>
           void orientation.applyOrientationPreference(mode)
         }
-        onToggleFullscreen={() => void orientation.toggleFullscreen()}
+        onToggleFullscreen={handleToggleFullscreen}
       />
 
       {/* Open Center Stage (Unobstructed Table View + Twitch-Style Bottom-Left Feed) */}
@@ -949,6 +964,7 @@ export function OnlineKadiArena({
           activeSuit={publicView.activeSuit}
           reducedMotion={prefs.reducedMotion}
           compact={viewport.isCompactLandscape}
+          ultraCompact={viewport.isUltraCompactLandscape}
         />
 
         {/* Player-Choice Low-FPS Advisory Banner (never forces LOW-FX silently) */}
@@ -1225,6 +1241,13 @@ export function OnlineKadiArena({
             setErrorToast("Waiting for the room host to start a rematch.");
           }
         }}
+      />
+
+      <IOSFullscreenModal
+        open={orientation.showIosFullscreenGuide}
+        reducedMotion={prefs.reducedMotion}
+        inviteCode={lobbyState.inviteCode}
+        onClose={orientation.closeIosFullscreenGuide}
       />
 
       <DynamicRulesModal

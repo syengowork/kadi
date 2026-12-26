@@ -14,12 +14,15 @@
     "dev:server": "npm run dev -w @kadi/server",
     "test:engine": "npm run test -w @kadi/game-engine",
     "test:engine:watch": "npm run test:watch -w @kadi/game-engine",
+    "test:shared": "npm run test -w @kadi/shared",
+    "test:server": "npm run test -w @kadi/server",
+    "test:all": "npm run test:engine && npm run test:shared && npm run test:server",
     "generate:cards": "tsx --tsconfig tools/card-assets/tsconfig.json tools/card-assets/export-textures.ts",
+    "validate:cards": "tsx --tsconfig tools/card-assets/tsconfig.json tools/card-assets/export-textures.ts --validate-only",
+    "lint": "npm run lint --workspaces --if-present",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "build": "npm run build -w @kadi/web && npm run build -w @kadi/server",
     "test:e2e": "npm run test:e2e -w @kadi/web",
-    "test:e2e:ui": "npm run test:e2e:ui -w @kadi/web",
-    "test:shared": "npm run test -w @kadi/shared",
-    "test:server": "npm run test -w @kadi/server"
+    "test:e2e:ui": "npm run test:e2e:ui -w @kadi/web"
   }
 }

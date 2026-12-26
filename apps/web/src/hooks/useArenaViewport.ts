@@ -9,6 +9,7 @@ export interface ArenaViewportInfo {
   readonly isMobile: boolean;
   readonly isCompactPortrait: boolean;
   readonly isCompactLandscape: boolean;
+  readonly isUltraCompactLandscape: boolean;
   readonly isTouchDevice: boolean;
 }
 
@@ -21,6 +22,7 @@ function readViewport(): ArenaViewportInfo {
       isMobile: false,
       isCompactPortrait: false,
       isCompactLandscape: false,
+      isUltraCompactLandscape: false,
       isTouchDevice: false
     };
   }
@@ -33,9 +35,13 @@ function readViewport(): ArenaViewportInfo {
     (typeof navigator !== "undefined" && navigator.maxTouchPoints > 0) ||
     (typeof window.matchMedia === "function" &&
       window.matchMedia("(pointer: coarse)").matches);
-  const isMobile = width < 768 || height < 540 || (isTouchDevice && Math.min(width, height) <= 540);
+  const isMobile =
+    width < 768 ||
+    height < 540 ||
+    (isTouchDevice && Math.min(width, height) <= 540);
   const isCompactPortrait = isPortrait && width < 480;
   const isCompactLandscape = !isPortrait && height <= 520;
+  const isUltraCompactLandscape = !isPortrait && height <= 360;
 
   return {
     width,
@@ -44,13 +50,14 @@ function readViewport(): ArenaViewportInfo {
     isMobile,
     isCompactPortrait,
     isCompactLandscape,
+    isUltraCompactLandscape,
     isTouchDevice
   };
 }
 
 /**
- * Tracks live viewport geometry across desktop, mobile portrait, and rotated
- * mobile landscape screens (including VisualViewport URL-bar resizing).
+ * Tracks live viewport geometry across desktop, mobile portrait, rotated mobile landscape,
+ * and ultra-short iPhone Safari landscape viewports when browser toolbars are visible.
  */
 export function useArenaViewport(): ArenaViewportInfo {
   const [viewport, setViewport] = useState<ArenaViewportInfo>(() => readViewport());

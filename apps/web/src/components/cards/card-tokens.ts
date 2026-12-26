@@ -16,6 +16,66 @@ export const ARENA_PALETTE = {
   ivory: "#E8E0D1"
 } as const;
 
+/**
+ * Nairobi Monarch — Afro-Deco Heirloom Print Palette.
+ * Card faces use warm ivory stock + traditional 2-color ink (Crimson / Obsidian)
+ * paired with brushed brass foil and restrained 4-color jewel accents.
+ */
+export const MONARCH_PALETTE = {
+  ivoryPaper: "#F3EBDD",
+  ivoryHighlight: "#FAF5EB",
+  creamTint: "#E5D6B7",
+  creamBorder: "#D6C3A0",
+  inkObsidian: "#17212B",
+  inkSlate: "#2B3A4A",
+  inkCrimson: "#A62F45",
+  inkCrimsonLight: "#C84A60",
+  brass: "#B38B4E",
+  brassBright: "#DFC184",
+  brassDeep: "#7F5F2F",
+  backMidnight: "#0B1622",
+  backEmerald: "#10352E",
+  backEmeraldBright: "#184E43",
+  jewelSpades: "#2B7CB3",
+  jewelHearts: "#C8324E",
+  jewelDiamonds: "#D48A1E",
+  jewelClubs: "#168A65",
+  jokerViolet: "#4F3178",
+  jokerCyan: "#2AB7CA"
+} as const;
+
+export const MONARCH_SUIT_PRINT: Readonly<
+  Record<
+    Suit,
+    {
+      readonly ink: string;
+      readonly facetLight: string;
+      readonly jewel: string;
+    }
+  >
+> = {
+  HEARTS: {
+    ink: MONARCH_PALETTE.inkCrimson,
+    facetLight: MONARCH_PALETTE.inkCrimsonLight,
+    jewel: MONARCH_PALETTE.jewelHearts
+  },
+  DIAMONDS: {
+    ink: MONARCH_PALETTE.inkCrimson,
+    facetLight: "#D86A54",
+    jewel: MONARCH_PALETTE.jewelDiamonds
+  },
+  CLUBS: {
+    ink: MONARCH_PALETTE.inkObsidian,
+    facetLight: "#28414C",
+    jewel: MONARCH_PALETTE.jewelClubs
+  },
+  SPADES: {
+    ink: MONARCH_PALETTE.inkObsidian,
+    facetLight: MONARCH_PALETTE.inkSlate,
+    jewel: MONARCH_PALETTE.jewelSpades
+  }
+};
+
 export interface CardVisualTheme {
   readonly id: string;
   readonly label: string;
@@ -29,6 +89,7 @@ export interface CardVisualTheme {
   readonly badgeBg: string;
 }
 
+/** 4-Color Jewel Themes used across the 3D table hologram, suit totems, and arena HUD. */
 export const SUIT_THEMES: Readonly<Record<Suit, CardVisualTheme>> = {
   HEARTS: {
     id: "hearts",
@@ -131,7 +192,7 @@ export function getSpecialCardMeta(card: Card): SpecialCardMeta {
       return {
         isPower: true,
         category,
-        roleTag: card.jokerColor === "RED" ? "RED +5" : "BLK +5",
+        roleTag: card.jokerColor === "RED" ? "FIRE +5" : "SHADOW +5",
         cornerHint: "+5"
       };
     case "Q":
@@ -150,7 +211,9 @@ export function getSpecialCardMeta(card: Card): SpecialCardMeta {
 
 export function getCardAccessibleLabel(card: Card): string {
   if (isJokerCard(card)) {
-    return card.jokerColor === "RED" ? "Red Joker (+5 Bomb)" : "Black Joker (+5 Bomb)";
+    return card.jokerColor === "RED"
+      ? "Fire Joker (+5 Bomb)"
+      : "Shadow Joker (+5 Bomb)";
   }
   const suitLabel = SUIT_THEMES[card.suit].label;
   const meta = getSpecialCardMeta(card);

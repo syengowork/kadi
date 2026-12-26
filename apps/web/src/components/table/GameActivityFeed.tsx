@@ -165,11 +165,13 @@ export interface GameActivityFeedProps {
   readonly activeSuit: Suit;
   readonly reducedMotion: boolean;
   readonly compact?: boolean;
+  readonly ultraCompact?: boolean;
 }
 
 /**
  * Twitch-chat-style borderless live activity overlay tucked cleanly at the bottom-left.
- * Pure shadowed text with soft top fade and pointer-events-none so it never blocks clicks.
+ * Pure shadowed text with soft top fade, pointer-events-none, and height-clamped
+ * `ultraCompact` mode so it never collides with the top-left squad list on iPhone Safari landscape.
  */
 export function GameActivityFeed({
   entries,
@@ -179,39 +181,45 @@ export function GameActivityFeed({
   openColor,
   activeSuit,
   reducedMotion,
-  compact = false
+  compact = false,
+  ultraCompact = false
 }: GameActivityFeedProps) {
   if (!open) return null;
 
-  const recent = entries.slice(compact ? -3 : -5);
+  const hasStatusLine =
+    pendingBombCount > 0 || activeCardRequest !== null || openColor !== null;
+
+  const maxLines = ultraCompact ? (hasStatusLine ? 1 : 2) : compact ? 3 : 5;
+  const recent = entries.slice(-maxLines);
   const suitTheme = SUIT_THEMES[activeCardRequest?.suit ?? activeSuit];
 
-  if (
-    recent.length === 0 &&
-    pendingBombCount === 0 &&
-    activeCardRequest === null &&
-    openColor === null
-  ) {
+  if (recent.length === 0 && !hasStatusLine) {
     return null;
   }
+
+  const useTopFade = !ultraCompact && recent.length >= 4;
 
   return (
     <div
       aria-live="polite"
       className={[
-        "pointer-events-none absolute bottom-1 left-[max(0.625rem,env(safe-area-inset-left))] z-20 flex flex-col justify-end gap-0.5 select-none",
-        compact ? "max-w-[200px]" : "max-w-[240px] sm:max-w-[270px]"
+        "pointer-events-none absolute bottom-1 left-[max(0.625rem,env(safe-area-inset-left))] z-20 flex max-h-full flex-col justify-end overflow-hidden select-none",
+        ultraCompact
+          ? "max-w-[175px] gap-0"
+          : compact
+            ? "max-w-[200px] gap-0.5"
+            : "max-w-[240px] gap-0.5 sm:max-w-[270px]"
       ].join(" ")}
-      style={{
-        maskImage:
-          recent.length >= 4
-            ? "linear-gradient(to bottom, rgba(0,0,0,0.35) 0%, rgba(0,0,0,1) 34%)"
-            : undefined,
-        WebkitMaskImage:
-          recent.length >= 4
-            ? "linear-gradient(to bottom, rgba(0,0,0,0.35) 0%, rgba(0,0,0,1) 34%)"
-            : undefined
-      }}
+      style={
+        useTopFade
+          ? {
+              maskImage:
+                "linear-gradient(to bottom, rgba(0,0,0,0.35) 0%, rgba(0,0,0,1) 34%)",
+              WebkitMaskImage:
+                "linear-gradient(to bottom, rgba(0,0,0,0.35) 0%, rgba(0,0,0,1) 34%)"
+            }
+          : undefined
+      }
     >
       <AnimatePresence initial={false}>
         {recent.map((item, idx) => {
@@ -234,7 +242,12 @@ export function GameActivityFeed({
               animate={{ opacity: isLatest ? 1 : 0.78, y: 0 }}
               exit={reducedMotion ? undefined : { opacity: 0 }}
               transition={{ duration: 0.16 }}
-              className="truncate text-[10px] leading-snug drop-shadow-[0_1.5px_3px_rgba(0,0,0,0.95)] sm:text-[11px]"
+              className={[
+                "truncate drop-shadow-[0_1.5px_3px_rgba(0,0,0,0.95)]",
+                ultraCompact
+                  ? "text-[9.5px] leading-tight"
+                  : "text-[10px] leading-snug sm:text-[11px]"
+              ].join(" ")}
             >
               {item.actorName && (
                 <span
@@ -250,10 +263,17 @@ export function GameActivityFeed({
         })}
       </AnimatePresence>
 
-      {(pendingBombCount > 0 || activeCardRequest !== null || openColor !== null) && (
-        <p className="mt-0.5 font-mono text-[10px] font-black tracking-wide drop-shadow-[0_1.5px_4px_rgba(0,0,0,0.95)]">
+      {hasStatusLine && (
+        <p
+          className={[
+            "font-mono font-black tracking-wide drop-shadow-[0_1.5px_4px_rgba(0,0,0,0.95)]",
+            ultraCompact ? "text-[9px] leading-tight" : "mt-0.5 text-[10px]"
+          ].join(" ")}
+        >
           {pendingBombCount > 0 ? (
-            <span className="text-rose-400">ACTIVE BOMB · PICK +{pendingBombCount}</span>
+            <span className="text-rose-400">
+              ACTIVE BOMB · PICK +{pendingBombCount}
+            </span>
           ) : activeCardRequest !== null ? (
             <span className="text-[#F5C451]">
               LOCKED {activeCardRequest.rank}
