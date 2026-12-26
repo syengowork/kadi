@@ -8,107 +8,145 @@ import {
   formatCardShort
 } from "@kadi/game-engine";
 import { AnimatePresence, motion } from "framer-motion";
-import { ChevronDown, ChevronUp, History } from "lucide-react";
 import { SUIT_THEMES } from "@/components/cards/card-tokens";
+
+const PLAYER_NAME_COLORS = [
+  "#F5C451", // Seat 1 Gold
+  "#38BDF8", // Seat 2 Cyan
+  "#34D399", // Seat 3 Emerald
+  "#C084FC", // Seat 4 Violet
+  "#FB7185", // Seat 5 Coral
+  "#FBBF24"  // Seat 6 Amber
+] as const;
 
 export interface ActivityFeedEntry {
   readonly id: number;
+  readonly actorName?: string;
+  readonly actorColor?: string;
   readonly text: string;
   readonly tone: "default" | "gold" | "crimson" | "cyan" | "emerald";
 }
 
 let feedSeq = 1;
 
+function colorForPlayer(
+  playerId: string,
+  playerIdToIndex?: ReadonlyMap<string, number>
+): string {
+  const idx = playerIdToIndex?.get(playerId);
+  if (idx !== undefined) {
+    return PLAYER_NAME_COLORS[idx % PLAYER_NAME_COLORS.length]!;
+  }
+  let hash = 0;
+  for (let i = 0; i < playerId.length; i += 1) {
+    hash = (hash * 31 + playerId.charCodeAt(i)) >>> 0;
+  }
+  return PLAYER_NAME_COLORS[hash % PLAYER_NAME_COLORS.length]!;
+}
+
 /**
- * Pure mapper turning committed `@kadi/game-engine` DomainEvents into concise,
- * human-readable Last-5-Plays lines.
+ * Maps committed `@kadi/game-engine` DomainEvents into concise Twitch-chat-style lines.
  */
 export function buildActivityEntries(
   events: readonly DomainEvent[],
-  playerIdToName: ReadonlyMap<string, string>
+  playerIdToName: ReadonlyMap<string, string>,
+  playerIdToIndex?: ReadonlyMap<string, number>
 ): readonly ActivityFeedEntry[] {
   const entries: ActivityFeedEntry[] = [];
   const nameOf = (id: string) => playerIdToName.get(id) ?? id;
 
-  const push = (text: string, tone: ActivityFeedEntry["tone"] = "default") => {
+  const push = (
+    text: string,
+    tone: ActivityFeedEntry["tone"] = "default",
+    actorId?: string
+  ) => {
     feedSeq += 1;
-    entries.push({ id: feedSeq, text, tone });
+    entries.push({
+      id: feedSeq,
+      actorName: actorId ? nameOf(actorId) : undefined,
+      actorColor: actorId ? colorForPlayer(actorId, playerIdToIndex) : undefined,
+      text,
+      tone
+    });
   };
 
   for (const evt of events) {
     switch (evt.type) {
       case "CARDS_PLAYED": {
-        const cardsLabel = evt.cards.map(formatCardShort).join(" → ");
-        push(`${nameOf(evt.playerId)} played ${cardsLabel}`);
+        const cardsLabel = evt.cards.map(formatCardShort).join(" ");
+        push(`played ${cardsLabel}`, "default", evt.playerId);
         break;
       }
       case "CARDS_DRAWN":
         if (evt.reason === "BOMB") {
-          push(`${nameOf(evt.playerId)} drew +${evt.count} (Bomb)`, "crimson");
+          push(`drew +${evt.count} (bomb)`, "crimson", evt.playerId);
         } else if (evt.reason === "UNANSWERED_QUESTION") {
-          push(`${nameOf(evt.playerId)} drew +${evt.count} (Unanswered Q)`, "gold");
+          push(`drew +${evt.count} (unanswered Q)`, "gold", evt.playerId);
         } else if (evt.count > 0) {
-          push(`${nameOf(evt.playerId)} drew ${evt.count}`);
+          push(`drew ${evt.count}`, "default", evt.playerId);
         }
         break;
       case "BOMB_APPLIED":
         push(
-          `${evt.stacked ? "Stacked" : "Armed"} Bomb → Pick +${evt.drawCount}`,
-          "crimson"
+          `${evt.stacked ? "stacked" : "armed"} bomb → +${evt.drawCount}`,
+          "crimson",
+          evt.playerId
         );
         break;
       case "BOMB_BLOCKED":
-        push(`${nameOf(evt.playerId)} blocked the bomb with Ace`, "cyan");
+        push("blocked bomb with Ace", "cyan", evt.playerId);
         break;
       case "BOMB_REDIRECTED":
         push(
-          `${nameOf(evt.playerId)} ${evt.method === "KICKBACK" ? "kicked back" : "self-jumped"} +${evt.drawCount} → ${nameOf(evt.targetPlayerId)}`,
-          "crimson"
+          `${evt.method === "KICKBACK" ? "kicked" : "jumped"} +${evt.drawCount} → ${nameOf(evt.targetPlayerId)}`,
+          "crimson",
+          evt.playerId
         );
         break;
       case "SUIT_CHANGED": {
         const theme = SUIT_THEMES[evt.suit];
         push(
           evt.requestedRank
-            ? `${nameOf(evt.playerId)} locked ${evt.requestedRank}${theme.symbol}`
-            : `${nameOf(evt.playerId)} set suit to ${theme.symbol} ${theme.label}`,
-          evt.requestedRank ? "gold" : "cyan"
+            ? `locked ${evt.requestedRank}${theme.symbol}`
+            : `set suit ${theme.symbol} ${theme.label}`,
+          evt.requestedRank ? "gold" : "cyan",
+          evt.playerId
         );
         break;
       }
       case "REQUEST_COUNTERED":
         push(
           evt.outcome === "JOKER_OPEN_COLOR"
-            ? `${nameOf(evt.playerId)} opened ${evt.openColor ?? ""} table (2 Jokers)`
+            ? `opened ${evt.openColor ?? ""} table`
             : evt.retainedSuit
-              ? `${nameOf(evt.playerId)} stripped rank lock (kept ${SUIT_THEMES[evt.retainedSuit].symbol})`
-              : `${nameOf(evt.playerId)} countered the Ace lock`,
-          "cyan"
+              ? `stripped rank lock (${SUIT_THEMES[evt.retainedSuit].symbol})`
+              : "countered Ace lock",
+          "cyan",
+          evt.playerId
         );
         break;
       case "PLAYERS_SKIPPED":
         push(
-          `${nameOf(evt.actorPlayerId)} jumped ${evt.skippedPlayerIds.map(nameOf).join(", ")}`,
-          "emerald"
+          `jumped ${evt.skippedPlayerIds.map(nameOf).join(", ")}`,
+          "emerald",
+          evt.actorPlayerId
         );
         break;
       case "DIRECTION_REVERSED":
         push(
-          `Flow reversed → ${evt.direction === 1 ? "Clockwise ↻" : "Counter-CW ↺"}`,
-          "gold"
+          `reversed → ${evt.direction === 1 ? "CW ↻" : "CCW ↺"}`,
+          "gold",
+          evt.actorPlayerId
         );
         break;
       case "KADI_DECLARED":
-        push(`${nameOf(evt.playerId)} called NIKO KADI!`, "gold");
+        push("called NIKO KADI!", "gold", evt.playerId);
         break;
       case "DECK_RESHUFFLED":
-        push(
-          `Deck reshuffled · Cycle ${evt.deckCycle} (${evt.cardsRecycled} cards)`,
-          "gold"
-        );
+        push(`Deck reshuffled · C${evt.deckCycle} (${evt.cardsRecycled})`, "gold");
         break;
       case "ROUND_WON":
-        push(`${nameOf(evt.winnerId)} won the round!`, "gold");
+        push("won the round!", "gold", evt.winnerId);
         break;
       default:
         break;
@@ -126,9 +164,13 @@ export interface GameActivityFeedProps {
   readonly openColor: JokerColor | null;
   readonly activeSuit: Suit;
   readonly reducedMotion: boolean;
-  readonly onToggle: () => void;
+  readonly compact?: boolean;
 }
 
+/**
+ * Twitch-chat-style borderless live activity overlay tucked cleanly at the bottom-left.
+ * Pure shadowed text with soft top fade and pointer-events-none so it never blocks clicks.
+ */
 export function GameActivityFeed({
   entries,
   open,
@@ -137,90 +179,91 @@ export function GameActivityFeed({
   openColor,
   activeSuit,
   reducedMotion,
-  onToggle
+  compact = false
 }: GameActivityFeedProps) {
-  const recent = entries.slice(-5);
+  if (!open) return null;
+
+  const recent = entries.slice(compact ? -3 : -5);
   const suitTheme = SUIT_THEMES[activeCardRequest?.suit ?? activeSuit];
 
+  if (
+    recent.length === 0 &&
+    pendingBombCount === 0 &&
+    activeCardRequest === null &&
+    openColor === null
+  ) {
+    return null;
+  }
+
   return (
-    <div className="pointer-events-auto absolute top-2 left-3 z-20 hidden w-64 flex-col md:flex">
-      <button
-        type="button"
-        onClick={onToggle}
-        className="flex items-center justify-between rounded-xl border border-white/15 bg-[#12151B]/82 px-3 py-1.5 text-[10px] font-extrabold uppercase tracking-[0.18em] text-[#E6C987] shadow-lg backdrop-blur-md hover:border-[#C49A52]/60"
-      >
-        <span className="inline-flex items-center gap-1.5">
-          <History className="h-3.5 w-3.5" />
-          Game Activity ({recent.length})
-        </span>
-        {open ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
-      </button>
+    <div
+      aria-live="polite"
+      className={[
+        "pointer-events-none absolute bottom-1 left-[max(0.625rem,env(safe-area-inset-left))] z-20 flex flex-col justify-end gap-0.5 select-none",
+        compact ? "max-w-[200px]" : "max-w-[240px] sm:max-w-[270px]"
+      ].join(" ")}
+      style={{
+        maskImage:
+          recent.length >= 4
+            ? "linear-gradient(to bottom, rgba(0,0,0,0.35) 0%, rgba(0,0,0,1) 34%)"
+            : undefined,
+        WebkitMaskImage:
+          recent.length >= 4
+            ? "linear-gradient(to bottom, rgba(0,0,0,0.35) 0%, rgba(0,0,0,1) 34%)"
+            : undefined
+      }}
+    >
+      <AnimatePresence initial={false}>
+        {recent.map((item, idx) => {
+          const isLatest = idx === recent.length - 1;
+          const toneClass =
+            item.tone === "crimson"
+              ? "text-rose-300"
+              : item.tone === "cyan"
+                ? "text-sky-200"
+                : item.tone === "emerald"
+                  ? "text-emerald-200"
+                  : item.tone === "gold"
+                    ? "text-[#F5D68E]"
+                    : "text-neutral-200";
 
-      <AnimatePresence>
-        {open && (
-          <motion.div
-            initial={reducedMotion ? false : { opacity: 0, y: -6 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={reducedMotion ? undefined : { opacity: 0, y: -6 }}
-            transition={{ duration: 0.16 }}
-            className="mt-1.5 flex flex-col gap-1.5 rounded-2xl border border-white/12 bg-[#10141B]/86 p-2.5 text-[11px] shadow-2xl backdrop-blur-md"
-          >
-            {recent.length === 0 ? (
-              <p className="py-1 text-center text-[10px] text-neutral-400">
-                Waiting for opening move...
-              </p>
-            ) : (
-              <ul className="flex flex-col gap-1">
-                {recent.map((item, idx) => {
-                  const isLatest = idx === recent.length - 1;
-                  const toneClass =
-                    item.tone === "crimson"
-                      ? "text-rose-300"
-                      : item.tone === "cyan"
-                        ? "text-sky-300"
-                        : item.tone === "emerald"
-                          ? "text-emerald-300"
-                          : item.tone === "gold"
-                            ? "text-[#E6C987]"
-                            : "text-neutral-200";
-                  return (
-                    <li
-                      key={item.id}
-                      className={[
-                        "rounded-lg px-2 py-1 leading-snug",
-                        isLatest ? "bg-white/8 font-semibold" : "opacity-75",
-                        toneClass
-                      ].join(" ")}
-                    >
-                      {item.text}
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-
-            {/* Live Table Constraint Footer */}
-            {(pendingBombCount > 0 || activeCardRequest !== null || openColor !== null) && (
-              <div className="border-t border-white/10 pt-1.5 font-mono text-[10px] font-bold">
-                {pendingBombCount > 0 ? (
-                  <span className="text-rose-300">
-                    CURRENT PENALTY: PICK +{pendingBombCount}
-                  </span>
-                ) : activeCardRequest !== null ? (
-                  <span className="text-[#E6C987]">
-                    CARD LOCK: {activeCardRequest.rank}
-                    {suitTheme.symbol} (OR A / JOKER)
-                  </span>
-                ) : (
-                  <span className="text-sky-300">
-                    OPEN COLOR: {openColor} ({openColor === "RED" ? "♥/♦" : "♣/♠"})
-                  </span>
-                )}
-              </div>
-            )}
-          </motion.div>
-        )}
+          return (
+            <motion.p
+              key={item.id}
+              initial={reducedMotion ? false : { opacity: 0, y: 6 }}
+              animate={{ opacity: isLatest ? 1 : 0.78, y: 0 }}
+              exit={reducedMotion ? undefined : { opacity: 0 }}
+              transition={{ duration: 0.16 }}
+              className="truncate text-[10px] leading-snug drop-shadow-[0_1.5px_3px_rgba(0,0,0,0.95)] sm:text-[11px]"
+            >
+              {item.actorName && (
+                <span
+                  className="mr-1 font-extrabold"
+                  style={{ color: item.actorColor ?? "#E6C987" }}
+                >
+                  {item.actorName}
+                </span>
+              )}
+              <span className={toneClass}>{item.text}</span>
+            </motion.p>
+          );
+        })}
       </AnimatePresence>
+
+      {(pendingBombCount > 0 || activeCardRequest !== null || openColor !== null) && (
+        <p className="mt-0.5 font-mono text-[10px] font-black tracking-wide drop-shadow-[0_1.5px_4px_rgba(0,0,0,0.95)]">
+          {pendingBombCount > 0 ? (
+            <span className="text-rose-400">ACTIVE BOMB · PICK +{pendingBombCount}</span>
+          ) : activeCardRequest !== null ? (
+            <span className="text-[#F5C451]">
+              LOCKED {activeCardRequest.rank}
+              {suitTheme.symbol}
+            </span>
+          ) : (
+            <span className="text-sky-300">OPEN {openColor} TABLE</span>
+          )}
+        </p>
+      )}
     </div>
   );
 }

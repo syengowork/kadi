@@ -7,28 +7,27 @@ import {
   GAME_MODE_PRESETS
 } from "@kadi/game-engine";
 import { AnimatePresence, motion } from "framer-motion";
-import {
-  Activity,
-  Camera,
-  Check,
-  Compass,
-  Copy,
-  Download,
-  FileCheck2,
-  Maximize2,
-  Minimize2,
-  Monitor,
-  Radio,
-  Smartphone,
-  Sparkles,
-  Volume2,
-  VolumeX,
-  X
-} from "lucide-react";
+import { Check, Compass, Copy, Download, FileCheck2, Sparkles } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import { CharacterSelector } from "@/components/characters/CharacterSelector";
 import type { CharacterSkinId } from "@/components/characters/character-skins";
+import {
+  KadiCameraIcon,
+  KadiCloseIcon,
+  KadiCube3DIcon,
+  KadiFullscreenEnterIcon,
+  KadiFullscreenExitIcon,
+  KadiGaugeIcon,
+  KadiHoloIcon,
+  KadiRematchIcon,
+  KadiRotateIcon,
+  KadiRulesIcon,
+  KadiSlidersIcon,
+  KadiSoundOffIcon,
+  KadiSoundOnIcon,
+  KadiTable2DIcon
+} from "@/components/icons/KadiIcons";
 import type { HologramMode } from "@/components/three/KadiTable3D";
 import {
   type ArenaPreferences,
@@ -38,6 +37,8 @@ import {
   type MobileOrientationPreference
 } from "@/hooks/useArenaPreferences";
 import type { ArenaPlayerCount } from "./PreMatchSetupModal";
+
+const IS_DEV = process.env.NODE_ENV !== "production";
 
 const PRESET_ORDER: readonly GameModePresetId[] = [
   "NAIROBI_STREET",
@@ -91,6 +92,9 @@ export interface ArenaSettingsDrawerProps {
   readonly canFullscreen?: boolean;
   readonly traceMeta?: MatchTraceSummary | null;
   readonly onClose?: () => void;
+  readonly onOpenRules?: () => void;
+  readonly onOpenSetup?: () => void;
+  readonly onRematch?: () => void;
   readonly onUpdatePrefs: (patch: Partial<Omit<ArenaPreferences, "version">>) => void;
   readonly onSelectSkin: (skin: CharacterSkinId) => void;
   readonly onApplyPreset?: (presetId: GameModePresetId) => void;
@@ -120,6 +124,9 @@ export function ArenaSettingsDrawer({
   canFullscreen = false,
   traceMeta = null,
   onClose,
+  onOpenRules,
+  onOpenSetup,
+  onRematch,
   onUpdatePrefs,
   onSelectSkin,
   onApplyPreset,
@@ -153,81 +160,119 @@ export function ArenaSettingsDrawer({
       {open && (
         <motion.aside
           data-allow-scroll="true"
-          initial={prefs.reducedMotion ? false : { opacity: 0, y: -12 }}
+          initial={prefs.reducedMotion ? false : { opacity: 0, y: -10 }}
           animate={{ opacity: 1, y: 0 }}
-          exit={prefs.reducedMotion ? undefined : { opacity: 0, y: -12 }}
-          className="absolute top-14 right-[max(0.625rem,env(safe-area-inset-right))] z-40 flex max-h-[78dvh] w-[min(20.5rem,calc(100vw-1.25rem))] flex-col gap-3.5 overflow-y-auto rounded-2xl border border-[#C49A52]/40 bg-[#12151B]/96 p-4 text-xs shadow-2xl backdrop-blur-lg md:top-16 md:right-4"
+          exit={prefs.reducedMotion ? undefined : { opacity: 0, y: -10 }}
+          transition={{ duration: 0.16 }}
+          className="absolute top-12 right-[max(0.5rem,env(safe-area-inset-right))] z-40 flex max-h-[80dvh] w-[min(19.75rem,calc(100vw-1rem))] flex-col gap-3.5 overflow-y-auto rounded-lg border border-white/12 border-t-[#C49A52]/70 bg-[#0B0E14]/96 p-4 text-xs shadow-2xl backdrop-blur-xl md:top-14 md:right-4"
         >
-          {/* Drawer Header */}
+          {/* Minimalist Header */}
           <div className="flex items-center justify-between gap-2">
-            <span className="font-black uppercase tracking-wider text-[#E6C987]">
-              {isOnline ? "Online Table Settings" : "Arena & House Rules"}
+            <span className="font-mono text-[11px] font-black uppercase tracking-[0.2em] text-[#E6C987]">
+              {isOnline ? "Table Settings" : "Arena Settings"}
             </span>
+
             <div className="flex items-center gap-2">
-              {!isOnline && (
-                <>
-                  <Link
-                    href="/characters-preview"
-                    className="text-[11px] font-semibold text-[#E6C987] hover:underline"
-                  >
-                    Showroom
-                  </Link>
-                  <Link
-                    href="/playground"
-                    className="text-[11px] font-semibold text-neutral-400 hover:text-white"
-                  >
-                    Playground
-                  </Link>
-                </>
+              {IS_DEV && !isOnline && (
+                <Link
+                  href="/playground"
+                  className="font-mono text-[10px] font-bold uppercase tracking-wider text-neutral-400 transition hover:text-[#E6C987]"
+                >
+                  Dev Lab
+                </Link>
               )}
               {onClose && (
                 <button
                   type="button"
                   aria-label="Close settings"
                   onClick={onClose}
-                  className="flex h-6 w-6 items-center justify-center rounded-lg border border-white/15 bg-black/40 text-neutral-300 hover:border-[#E6C987] hover:text-white"
+                  className="flex h-6 w-6 items-center justify-center rounded-md border border-white/12 bg-white/5 text-neutral-300 transition hover:border-[#E6C987] hover:text-white"
                 >
-                  <X className="h-3.5 w-3.5" />
+                  <KadiCloseIcon className="h-3.5 w-3.5" />
                 </button>
               )}
             </div>
           </div>
 
-          {/* Online Invite Code Pill */}
+          {/* Grouped Quick Table Actions */}
+          {(onOpenRules || onOpenSetup || onRematch) && (
+            <div className="grid grid-cols-3 gap-1.5">
+              {onOpenRules && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose?.();
+                    onOpenRules();
+                  }}
+                  className="inline-flex items-center justify-center gap-1.5 rounded-md border border-[#C49A52]/40 bg-[#C49A52]/12 py-1.5 text-[11px] font-bold text-[#E6C987] transition hover:bg-[#C49A52]/24"
+                >
+                  <KadiRulesIcon className="h-3.5 w-3.5" />
+                  Rules
+                </button>
+              )}
+              {onOpenSetup && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose?.();
+                    onOpenSetup();
+                  }}
+                  className="inline-flex items-center justify-center gap-1.5 rounded-md border border-white/12 bg-white/5 py-1.5 text-[11px] font-bold text-neutral-200 transition hover:border-[#E6C987]/60 hover:text-white"
+                >
+                  <KadiSlidersIcon className="h-3.5 w-3.5 text-[#E6C987]" />
+                  Setup
+                </button>
+              )}
+              {onRematch && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose?.();
+                    onRematch();
+                  }}
+                  className="inline-flex items-center justify-center gap-1.5 rounded-md border border-white/12 bg-white/5 py-1.5 text-[11px] font-bold text-neutral-200 transition hover:border-[#E6C987]/60 hover:text-white"
+                >
+                  <KadiRematchIcon className="h-3.5 w-3.5 text-[#E6C987]" />
+                  Rematch
+                </button>
+              )}
+            </div>
+          )}
+
+          {/* Online Room Code Strip */}
           {isOnline && inviteCode && (
-            <div className="flex items-center justify-between rounded-xl border border-[#C49A52]/30 bg-black/40 px-3 py-2">
+            <div className="flex items-center justify-between rounded-md border border-white/10 border-l-2 border-l-[#E6C987] bg-white/[0.03] px-3 py-2">
               <div className="leading-tight">
-                <p className="text-[9px] font-bold uppercase tracking-widest text-neutral-400">
+                <p className="font-mono text-[9px] font-bold uppercase tracking-[0.18em] text-neutral-400">
                   Table Code
                 </p>
-                <p className="font-mono text-sm font-black tracking-[0.18em] text-[#E6C987]">
+                <p className="font-mono text-sm font-black tracking-[0.2em] text-[#E6C987]">
                   {inviteCode}
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => void handleCopyInviteCode()}
-                className="inline-flex items-center gap-1 rounded-lg border border-[#E6C987]/40 bg-[#C49A52]/15 px-2.5 py-1 text-[10px] font-bold text-[#E6C987] hover:bg-[#C49A52]/25"
+                className="inline-flex items-center gap-1 rounded border border-[#E6C987]/40 bg-[#C49A52]/15 px-2.5 py-1 font-mono text-[10px] font-bold text-[#E6C987] transition hover:bg-[#C49A52]/25"
               >
                 {copiedCode ? (
                   <Check className="h-3 w-3 text-emerald-400" />
                 ) : (
                   <Copy className="h-3 w-3" />
                 )}
-                {copiedCode ? "Copied" : "Copy"}
+                {copiedCode ? "COPIED" : "COPY"}
               </button>
             </div>
           )}
 
-          {/* Graphics, Hologram, Camera, Orientation & Audio */}
+          {/* Display, Graphics & Camera */}
           <div className="flex flex-col gap-2.5 border-t border-white/10 pt-3">
-            <span className="text-[10px] font-bold uppercase tracking-widest text-[#E6C987]">
-              Graphics, Display &amp; Camera
+            <span className="font-mono text-[9px] font-bold uppercase tracking-[0.2em] text-neutral-400">
+              Display &amp; Camera
             </span>
 
-            {/* 3D / 2D Renderer */}
             <div className="flex items-center justify-between">
-              <span className="text-neutral-300">Table Renderer</span>
+              <span className="text-neutral-300">Renderer</span>
               <button
                 type="button"
                 disabled={!webglAvailable}
@@ -236,34 +281,54 @@ export function ArenaSettingsDrawer({
                     renderMode: prefs.renderMode === "3D" ? "2D" : "3D"
                   })
                 }
-                className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-neutral-800 px-2.5 py-1 font-mono font-bold text-[#E6C987] transition hover:border-[#E6C987]/50 disabled:opacity-45"
+                className="inline-flex items-center gap-1.5 rounded border border-white/12 bg-white/5 px-2.5 py-1 font-mono text-[10px] font-bold text-[#E6C987] transition hover:border-[#E6C987]/50 disabled:opacity-45"
               >
-                <Monitor className="h-3 w-3" />
-                {use3DRenderer ? "3D WebGL" : "2D Table"}
+                {use3DRenderer ? (
+                  <>
+                    <KadiCube3DIcon className="h-3.5 w-3.5" />
+                    3D ARENA
+                  </>
+                ) : (
+                  <>
+                    <KadiTable2DIcon className="h-3.5 w-3.5" />
+                    2D TABLE
+                  </>
+                )}
               </button>
             </div>
 
             {use3DRenderer && (
               <>
-                {/* Graphics Quality */}
                 <div className="flex items-center justify-between">
                   <span className="text-neutral-300">Graphics</span>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onUpdatePrefs({ highQuality: !prefs.highQuality })
-                    }
-                    className="rounded-lg border border-white/10 bg-neutral-800 px-2.5 py-1 font-mono font-bold text-[#E6C987] transition hover:border-[#E6C987]/50"
-                  >
-                    {prefs.highQuality ? "HIGH (Bloom)" : "LOW-FX"}
-                  </button>
+                  <div className="flex gap-1">
+                    {(
+                      [
+                        { high: true, label: "HIGH" },
+                        { high: false, label: "LOW-FX" }
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.label}
+                        type="button"
+                        onClick={() => onUpdatePrefs({ highQuality: opt.high })}
+                        className={[
+                          "rounded px-2 py-1 font-mono text-[10px] font-bold transition",
+                          prefs.highQuality === opt.high
+                            ? "bg-[#C49A52] text-neutral-950"
+                            : "bg-white/5 text-neutral-400 hover:text-white"
+                        ].join(" ")}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
                 </div>
 
-                {/* Hologram Card 3-Way Selector */}
                 <div className="flex items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-1 text-neutral-300">
-                    <Radio className="h-3 w-3 text-sky-400" />
-                    Hologram Card
+                  <span className="inline-flex items-center gap-1.5 text-neutral-300">
+                    <KadiHoloIcon className="h-3.5 w-3.5 text-sky-400" />
+                    Hologram
                   </span>
                   <div className="flex gap-1">
                     {HOLO_OPTIONS.map((opt) => {
@@ -274,10 +339,10 @@ export function ArenaSettingsDrawer({
                           type="button"
                           onClick={() => onUpdatePrefs({ hologramMode: opt.id })}
                           className={[
-                            "rounded-md px-2 py-1 font-mono text-[10px] font-bold transition",
+                            "rounded px-2 py-1 font-mono text-[10px] font-bold transition",
                             active
                               ? "bg-sky-400 text-neutral-950"
-                              : "bg-neutral-800 text-neutral-300 hover:bg-neutral-700"
+                              : "bg-white/5 text-neutral-400 hover:text-white"
                           ].join(" ")}
                         >
                           {opt.label}
@@ -287,39 +352,37 @@ export function ArenaSettingsDrawer({
                   </div>
                 </div>
 
-                {/* Camera Mode (Locked vs Orbit Inspect) */}
                 <div className="flex items-center justify-between">
-                  <span className="inline-flex items-center gap-1 text-neutral-300">
-                    <Camera className="h-3 w-3 text-[#E6C987]" />
+                  <span className="inline-flex items-center gap-1.5 text-neutral-300">
+                    <KadiCameraIcon className="h-3.5 w-3.5 text-[#E6C987]" />
                     Camera
                   </span>
                   <button
                     type="button"
                     onClick={onToggleInspectCamera}
                     className={[
-                      "rounded-lg border px-2.5 py-1 font-mono font-bold transition",
+                      "rounded border px-2.5 py-1 font-mono text-[10px] font-bold transition",
                       inspectCamera
                         ? "border-emerald-400/60 bg-emerald-500/20 text-emerald-200"
-                        : "border-white/10 bg-neutral-800 text-[#E6C987]"
+                        : "border-white/12 bg-white/5 text-[#E6C987]"
                     ].join(" ")}
                   >
-                    {inspectCamera ? "INSPECT (Orbit)" : "LOCKED (Play)"}
+                    {inspectCamera ? "ORBIT" : "LOCKED"}
                   </button>
                 </div>
 
-                {/* Field of View Slider + Reset */}
                 <div className="flex flex-col gap-1">
                   <div className="flex items-center justify-between">
-                    <span className="text-neutral-300">Camera FOV</span>
+                    <span className="text-neutral-300">Field of View</span>
                     <div className="flex items-center gap-2">
-                      <span className="font-mono font-bold text-[#E6C987]">
+                      <span className="font-mono text-[10px] font-bold text-[#E6C987] tabular-nums">
                         {Math.round(prefs.targetFov)}°
                       </span>
                       {Math.round(prefs.targetFov) !== DEFAULT_FOV && (
                         <button
                           type="button"
                           onClick={() => onUpdatePrefs({ targetFov: DEFAULT_FOV })}
-                          className="text-[10px] font-semibold text-neutral-400 hover:text-white"
+                          className="font-mono text-[9px] uppercase text-neutral-400 hover:text-white"
                         >
                           Reset
                         </button>
@@ -335,17 +398,37 @@ export function ArenaSettingsDrawer({
                     onChange={(e) =>
                       onUpdatePrefs({ targetFov: Number(e.target.value) })
                     }
-                    className="accent-[#C49A52]"
+                    className="h-1 accent-[#C49A52]"
                   />
+                </div>
+
+                <div className="flex items-center justify-between">
+                  <span className="inline-flex items-center gap-1.5 text-neutral-300">
+                    <KadiGaugeIcon className="h-3.5 w-3.5 text-sky-300" />
+                    FPS Counter
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onUpdatePrefs({ showPerfMonitor: !prefs.showPerfMonitor })
+                    }
+                    className={[
+                      "rounded border px-2.5 py-1 font-mono text-[10px] font-bold transition",
+                      prefs.showPerfMonitor
+                        ? "border-sky-400/50 bg-sky-500/20 text-sky-200"
+                        : "border-white/12 bg-white/5 text-neutral-400"
+                    ].join(" ")}
+                  >
+                    {prefs.showPerfMonitor ? "ON" : "OFF"}
+                  </button>
                 </div>
               </>
             )}
 
-            {/* Screen Orientation Preference (Auto / Landscape / Portrait) */}
             {onChangeOrientation && (
               <div className="flex items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-1 text-neutral-300">
-                  <Smartphone className="h-3 w-3 text-emerald-400" />
+                <span className="inline-flex items-center gap-1.5 text-neutral-300">
+                  <KadiRotateIcon className="h-3.5 w-3.5 text-emerald-400" />
                   Orientation
                 </span>
                 <div className="flex gap-1">
@@ -357,10 +440,10 @@ export function ArenaSettingsDrawer({
                         type="button"
                         onClick={() => onChangeOrientation(opt.id)}
                         className={[
-                          "rounded-md px-2 py-1 font-mono text-[10px] font-bold transition",
+                          "rounded px-2 py-1 font-mono text-[10px] font-bold transition",
                           active
                             ? "bg-emerald-400 text-neutral-950"
-                            : "bg-neutral-800 text-neutral-300 hover:bg-neutral-700"
+                            : "bg-white/5 text-neutral-400 hover:text-white"
                         ].join(" ")}
                       >
                         {opt.label}
@@ -371,44 +454,49 @@ export function ArenaSettingsDrawer({
               </div>
             )}
 
-            {/* Fullscreen Toggle */}
             {canFullscreen && onToggleFullscreen && (
               <div className="flex items-center justify-between">
                 <span className="text-neutral-300">Fullscreen</span>
                 <button
                   type="button"
                   onClick={onToggleFullscreen}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-neutral-800 px-2.5 py-1 font-mono font-bold text-[#E6C987] transition hover:border-[#E6C987]/50"
+                  className="inline-flex items-center gap-1.5 rounded border border-white/12 bg-white/5 px-2.5 py-1 font-mono text-[10px] font-bold text-[#E6C987] transition hover:border-[#E6C987]/50"
                 >
                   {isFullscreen ? (
                     <>
-                      <Minimize2 className="h-3 w-3" />
+                      <KadiFullscreenExitIcon className="h-3.5 w-3.5" />
                       EXIT
                     </>
                   ) : (
                     <>
-                      <Maximize2 className="h-3 w-3" />
+                      <KadiFullscreenEnterIcon className="h-3.5 w-3.5" />
                       ENTER
                     </>
                   )}
                 </button>
               </div>
             )}
+          </div>
 
-            {/* Sound Volume */}
-            <div className="flex items-center justify-between gap-2 pt-0.5">
+          {/* Audio & Accessibility */}
+          <div className="flex flex-col gap-2.5 border-t border-white/10 pt-3">
+            <span className="font-mono text-[9px] font-bold uppercase tracking-[0.2em] text-neutral-400">
+              Audio &amp; Motion
+            </span>
+
+            <div className="flex items-center justify-between gap-2">
               <button
                 type="button"
                 onClick={() => onUpdatePrefs({ muted: !prefs.muted })}
-                className="inline-flex items-center gap-1.5 text-neutral-300 hover:text-white"
+                className="inline-flex items-center gap-1.5 text-neutral-300 transition hover:text-white"
               >
                 {prefs.muted ? (
-                  <VolumeX className="h-3.5 w-3.5 text-neutral-500" />
+                  <KadiSoundOffIcon className="h-3.5 w-3.5 text-neutral-500" />
                 ) : (
-                  <Volume2 className="h-3.5 w-3.5 text-[#E6C987]" />
+                  <KadiSoundOnIcon className="h-3.5 w-3.5 text-[#E6C987]" />
                 )}
-                <span>
-                  {prefs.muted ? "Muted" : `Volume ${Math.round(prefs.volume * 100)}%`}
+                <span className="tabular-nums">
+                  {prefs.muted ? "Muted" : `${Math.round(prefs.volume * 100)}%`}
                 </span>
               </button>
               <input
@@ -419,19 +507,18 @@ export function ArenaSettingsDrawer({
                 disabled={prefs.muted}
                 value={prefs.volume}
                 onChange={(e) => onUpdatePrefs({ volume: Number(e.target.value) })}
-                className="w-28 accent-[#C49A52] disabled:opacity-40"
+                className="h-1 w-28 accent-[#C49A52] disabled:opacity-40"
               />
             </div>
 
-            {/* Reduced Motion */}
             <div className="flex items-center justify-between">
-              <span className="text-neutral-300">Motion</span>
+              <span className="text-neutral-300">Animations</span>
               <button
                 type="button"
                 onClick={() =>
                   onUpdatePrefs({ reducedMotion: !prefs.reducedMotion })
                 }
-                className="inline-flex items-center gap-1 rounded-lg bg-neutral-800 px-2.5 py-1 font-mono text-neutral-200"
+                className="inline-flex items-center gap-1 rounded border border-white/12 bg-white/5 px-2.5 py-1 font-mono text-[10px] font-bold text-neutral-200 transition hover:border-[#E6C987]/50"
               >
                 <Sparkles className="h-3 w-3 text-[#E6C987]" />
                 {prefs.reducedMotion ? "REDUCED" : "FULL"}
@@ -441,8 +528,8 @@ export function ArenaSettingsDrawer({
 
           {/* Character Skin */}
           <div className="flex flex-col gap-1.5 border-t border-white/10 pt-3">
-            <span className="text-[10px] font-bold uppercase tracking-widest text-[#E6C987]">
-              Your Character Skin {isOnline ? "(Live Sync)" : ""}
+            <span className="font-mono text-[9px] font-bold uppercase tracking-[0.2em] text-neutral-400">
+              Character Skin {isOnline ? "· Live Sync" : ""}
             </span>
             <CharacterSelector
               selectedSkinId={prefs.localSkinId}
@@ -454,8 +541,8 @@ export function ArenaSettingsDrawer({
           {!isOnline && onApplyPreset && onChangePlayerCount && onPatchRules && (
             <>
               <div className="flex flex-col gap-1.5 border-t border-white/10 pt-3">
-                <span className="text-[10px] font-bold uppercase tracking-widest text-[#E6C987]">
-                  Game Modes
+                <span className="font-mono text-[9px] font-bold uppercase tracking-[0.2em] text-neutral-400">
+                  Game Mode
                 </span>
                 <div className="grid grid-cols-2 gap-1.5">
                   {PRESET_ORDER.map((presetId) => {
@@ -468,14 +555,14 @@ export function ArenaSettingsDrawer({
                         title={preset.tagline}
                         onClick={() => onApplyPreset(presetId)}
                         className={[
-                          "rounded-xl border px-2.5 py-2 text-left transition",
+                          "rounded-md border px-2.5 py-2 text-left transition",
                           isActive
-                            ? "border-[#E6C987] bg-[#C49A52]/25 text-white"
-                            : "border-white/10 bg-black/35 text-neutral-300 hover:border-white/25"
+                            ? "border-[#E6C987]/75 border-l-2 border-l-[#E6C987] bg-[#C49A52]/18 text-white"
+                            : "border-white/10 bg-white/[0.03] text-neutral-300 hover:border-white/25"
                         ].join(" ")}
                       >
                         <p className="font-bold leading-tight">{preset.name}</p>
-                        <p className="mt-0.5 line-clamp-2 text-[10px] leading-snug text-neutral-400">
+                        <p className="mt-0.5 line-clamp-1 text-[10px] text-neutral-400">
                           {preset.tagline}
                         </p>
                       </button>
@@ -485,12 +572,12 @@ export function ArenaSettingsDrawer({
               </div>
 
               <div className="flex flex-col gap-2 border-t border-white/10 pt-3">
-                <span className="text-[10px] font-bold uppercase tracking-widest text-[#E6C987]">
-                  Room &amp; Card Rules
+                <span className="font-mono text-[9px] font-bold uppercase tracking-[0.2em] text-neutral-400">
+                  Table Rules
                 </span>
 
                 <div className="flex items-center justify-between">
-                  <span className="text-neutral-300">Players</span>
+                  <span className="text-neutral-300">Seats</span>
                   <div className="flex gap-1">
                     {([2, 3, 4, 5, 6] as const).map((n) => (
                       <button
@@ -498,10 +585,10 @@ export function ArenaSettingsDrawer({
                         type="button"
                         onClick={() => onChangePlayerCount(n)}
                         className={[
-                          "rounded-md px-2 py-1 font-bold",
+                          "rounded px-2 py-0.5 font-mono text-[10px] font-bold transition",
                           prefs.playerCount === n
                             ? "bg-[#C49A52] text-neutral-950"
-                            : "bg-neutral-800 text-neutral-300"
+                            : "bg-white/5 text-neutral-300 hover:bg-white/10"
                         ].join(" ")}
                       >
                         {n}P
@@ -522,7 +609,7 @@ export function ArenaSettingsDrawer({
                             : "CROSS_STACK"
                       })
                     }
-                    className="rounded-md bg-neutral-800 px-2.5 py-1 font-mono text-[#E6C987]"
+                    className="rounded border border-white/12 bg-white/5 px-2.5 py-1 font-mono text-[10px] font-bold text-[#E6C987]"
                   >
                     {rules.bombStacking === "CROSS_STACK" ? "BOMB NI BOMB" : "SAME RANK"}
                   </button>
@@ -538,7 +625,7 @@ export function ArenaSettingsDrawer({
                         ACCUMULATION_ORDER[(idx + 1) % ACCUMULATION_ORDER.length]!;
                       onPatchRules({ bombAccumulation: nextMode });
                     }}
-                    className="rounded-md bg-neutral-800 px-2.5 py-1 font-mono text-[#E6C987]"
+                    className="rounded border border-white/12 bg-white/5 px-2.5 py-1 font-mono text-[10px] font-bold text-[#E6C987]"
                   >
                     {rules.bombAccumulation === "TOP_CARD_ONLY"
                       ? "TOP CARD"
@@ -547,7 +634,7 @@ export function ArenaSettingsDrawer({
                 </div>
 
                 <div className="flex items-center justify-between">
-                  <span className="text-neutral-300">Win Mode</span>
+                  <span className="text-neutral-300">Win Finish</span>
                   <button
                     type="button"
                     onClick={() =>
@@ -558,7 +645,7 @@ export function ArenaSettingsDrawer({
                             : "STACK_ALLOWED"
                       })
                     }
-                    className="rounded-md bg-neutral-800 px-2.5 py-1 font-mono text-[#E6C987]"
+                    className="rounded border border-white/12 bg-white/5 px-2.5 py-1 font-mono text-[10px] font-bold text-[#E6C987]"
                   >
                     {rules.winCondition === "SINGLE_CARD_ONLY"
                       ? "SINGLE CARD"
@@ -567,7 +654,7 @@ export function ArenaSettingsDrawer({
                 </div>
 
                 <div className="flex items-center justify-between">
-                  <span className="text-neutral-300">Match Opener</span>
+                  <span className="text-neutral-300">Match Intro</span>
                   <button
                     type="button"
                     onClick={() =>
@@ -580,7 +667,7 @@ export function ArenaSettingsDrawer({
                               : "FULL"
                       })
                     }
-                    className="rounded-md bg-neutral-800 px-2.5 py-1 font-mono text-[#E6C987]"
+                    className="rounded border border-white/12 bg-white/5 px-2.5 py-1 font-mono text-[10px] font-bold text-[#E6C987]"
                   >
                     {prefs.introSpeed}
                   </button>
@@ -589,83 +676,71 @@ export function ArenaSettingsDrawer({
             </>
           )}
 
-          {/* Diagnostics */}
-          <div className="flex flex-col gap-2 border-t border-white/10 pt-3">
-            <span className="text-[10px] font-bold uppercase tracking-widest text-[#E6C987]">
-              Diagnostics
-            </span>
-
-            {use3DRenderer && (
+          {/* Developer-Only Debug Tools (Stripped from Production Builds) */}
+          {IS_DEV && (
+            <div className="flex flex-col gap-2 border-t border-amber-500/25 pt-3">
               <div className="flex items-center justify-between">
-                <span className="text-neutral-300">3D Perf Monitor</span>
-                <button
-                  type="button"
-                  onClick={() =>
-                    onUpdatePrefs({ showPerfMonitor: !prefs.showPerfMonitor })
-                  }
-                  className="inline-flex items-center gap-1 rounded-md bg-neutral-800 px-2.5 py-1 font-mono text-sky-300"
-                >
-                  <Activity className="h-3 w-3" />
-                  {prefs.showPerfMonitor ? "ON" : "OFF"}
-                </button>
+                <span className="font-mono text-[9px] font-bold uppercase tracking-[0.2em] text-amber-300/90">
+                  Developer Tools (Local Only)
+                </span>
+                {traceMeta !== null && (
+                  <span className="font-mono text-[9px] text-neutral-400">
+                    {traceMeta.actionCount} acts
+                  </span>
+                )}
               </div>
-            )}
 
-            <div className="flex items-center justify-between">
-              <span className="text-neutral-300">Direction Diagnostic</span>
-              <button
-                type="button"
-                onClick={onToggleDirectionDebug}
-                className="inline-flex items-center gap-1 rounded-md bg-neutral-800 px-2.5 py-1 font-mono text-emerald-300"
-              >
-                <Compass className="h-3 w-3" />
-                {showDirectionDebug ? "ON" : "OFF"}
-              </button>
-            </div>
-          </div>
-
-          {/* Local QA Match Trace Replay & Export (Solo Only) */}
-          {!isOnline && traceMeta !== null && onVerifyTrace && onCopyTrace && onDownloadTrace && (
-            <div className="flex flex-col gap-2 border-t border-white/10 pt-3">
               <div className="flex items-center justify-between">
-                <span className="text-[10px] font-bold uppercase tracking-widest text-[#E6C987]">
-                  Match Trace (Local QA)
-                </span>
-                <span className="font-mono text-[10px] text-neutral-400">
-                  {traceMeta.actionCount} actions
-                </span>
-              </div>
-              <div className="grid grid-cols-3 gap-1.5">
+                <span className="text-neutral-300">Direction Overlay</span>
                 <button
                   type="button"
-                  onClick={onVerifyTrace}
-                  className="inline-flex items-center justify-center gap-1 rounded-lg border border-emerald-400/40 bg-emerald-500/15 py-1.5 text-[10px] font-bold text-emerald-200 hover:bg-emerald-500/25"
+                  onClick={onToggleDirectionDebug}
+                  className="inline-flex items-center gap-1 rounded border border-white/12 bg-white/5 px-2 py-1 font-mono text-[10px] font-bold text-emerald-300"
                 >
-                  <FileCheck2 className="h-3 w-3" />
-                  Verify
-                </button>
-                <button
-                  type="button"
-                  onClick={onCopyTrace}
-                  className="inline-flex items-center justify-center gap-1 rounded-lg border border-white/15 bg-black/40 py-1.5 text-[10px] font-bold text-neutral-200 hover:border-[#E6C987]"
-                >
-                  <Copy className="h-3 w-3" />
-                  Copy
-                </button>
-                <button
-                  type="button"
-                  onClick={onDownloadTrace}
-                  className="inline-flex items-center justify-center gap-1 rounded-lg border border-white/15 bg-black/40 py-1.5 text-[10px] font-bold text-neutral-200 hover:border-[#E6C987]"
-                >
-                  <Download className="h-3 w-3" />
-                  JSON
+                  <Compass className="h-3 w-3" />
+                  {showDirectionDebug ? "ON" : "OFF"}
                 </button>
               </div>
-              {traceMeta.status && (
-                <p className="rounded-lg bg-black/40 px-2 py-1 font-mono text-[10px] text-emerald-300">
-                  {traceMeta.status}
-                </p>
-              )}
+
+              {!isOnline &&
+                traceMeta !== null &&
+                onVerifyTrace &&
+                onCopyTrace &&
+                onDownloadTrace && (
+                  <>
+                    <div className="grid grid-cols-3 gap-1.5">
+                      <button
+                        type="button"
+                        onClick={onVerifyTrace}
+                        className="inline-flex items-center justify-center gap-1 rounded border border-emerald-400/35 bg-emerald-500/15 py-1.5 font-mono text-[10px] font-bold text-emerald-200 hover:bg-emerald-500/25"
+                      >
+                        <FileCheck2 className="h-3 w-3" />
+                        Verify
+                      </button>
+                      <button
+                        type="button"
+                        onClick={onCopyTrace}
+                        className="inline-flex items-center justify-center gap-1 rounded border border-white/12 bg-white/5 py-1.5 font-mono text-[10px] font-bold text-neutral-200 hover:border-[#E6C987]"
+                      >
+                        <Copy className="h-3 w-3" />
+                        Copy
+                      </button>
+                      <button
+                        type="button"
+                        onClick={onDownloadTrace}
+                        className="inline-flex items-center justify-center gap-1 rounded border border-white/12 bg-white/5 py-1.5 font-mono text-[10px] font-bold text-neutral-200 hover:border-[#E6C987]"
+                      >
+                        <Download className="h-3 w-3" />
+                        JSON
+                      </button>
+                    </div>
+                    {traceMeta.status && (
+                      <p className="rounded bg-black/50 px-2 py-1 font-mono text-[10px] text-emerald-300">
+                        {traceMeta.status}
+                      </p>
+                    )}
+                  </>
+                )}
             </div>
           )}
         </motion.aside>

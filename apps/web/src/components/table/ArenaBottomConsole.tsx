@@ -8,21 +8,19 @@ import {
   isJokerCard
 } from "@kadi/game-engine";
 import { AnimatePresence, motion } from "framer-motion";
-import {
-  AlertTriangle,
-  ArrowUpDown,
-  CheckCircle2,
-  Flame,
-  Play,
-  X
-} from "lucide-react";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { PlayerHand } from "@/components/cards/PlayerHand";
 import { SUIT_THEMES } from "@/components/cards/card-tokens";
 import {
-  CHARACTER_SKINS,
-  type CharacterSkinId
-} from "@/components/characters/character-skins";
+  KadiAlertIcon,
+  KadiBombIcon,
+  KadiCheckIcon,
+  KadiCloseIcon,
+  KadiDeckDrawIcon,
+  KadiEmojiIcon,
+  KadiPlayIcon,
+  KadiSortIcon
+} from "@/components/icons/KadiIcons";
 import { useArenaViewport } from "@/hooks/useArenaViewport";
 import { HAND_SORT_LABELS, type HandSortMode } from "@/lib/hand-sort";
 
@@ -31,9 +29,7 @@ const REACTIONS = ["😂", "🔥", "💀", "👀", "💣", "👏"] as const;
 export interface ArenaBottomConsoleProps {
   readonly isIntroPlaying: boolean;
   readonly reducedMotion: boolean;
-  readonly localSkinId: CharacterSkinId;
   readonly localPlayer: PlayerState;
-  readonly currentPlayerName: string;
   readonly isLocalTurn: boolean;
   readonly canLocalChooseSuit: boolean;
   readonly canLocalDeclareNow: boolean;
@@ -48,7 +44,6 @@ export interface ArenaBottomConsoleProps {
   readonly errorToast: string | null;
   readonly mustDrawHint: string | null;
   readonly handSortMode: HandSortMode;
-  readonly onOpenSettings: () => void;
   readonly onDeclareKadi: () => void;
   readonly onToggleDeclareKadiOnPlay: () => void;
   readonly onDraw: () => void;
@@ -62,16 +57,13 @@ export interface ArenaBottomConsoleProps {
 export function ArenaBottomConsole({
   isIntroPlaying,
   reducedMotion,
-  localSkinId,
   localPlayer,
-  currentPlayerName,
   isLocalTurn,
   canLocalChooseSuit,
   canLocalDeclareNow,
   remainingHandQualifiesKadi,
   declareKadiOnPlay,
   pendingBombCount,
-  activeCardRequest,
   sortedLocalHand,
   selectedCardIds,
   playableCardIds,
@@ -79,7 +71,6 @@ export function ArenaBottomConsole({
   errorToast,
   mustDrawHint,
   handSortMode,
-  onOpenSettings,
   onDeclareKadi,
   onToggleDeclareKadiOnPlay,
   onDraw,
@@ -90,10 +81,8 @@ export function ArenaBottomConsole({
   onToggleCard
 }: ArenaBottomConsoleProps) {
   const { isCompactLandscape } = useArenaViewport();
+  const [emojiTrayOpen, setEmojiTrayOpen] = useState<boolean>(false);
 
-  const localSkin = CHARACTER_SKINS[localSkinId];
-  const lockSymbol =
-    activeCardRequest !== null ? SUIT_THEMES[activeCardRequest.suit].symbol : "";
   const handCardSize = isCompactLandscape ? "xs" : "sm";
 
   const orderedSelectedCards = useMemo(() => {
@@ -104,25 +93,36 @@ export function ArenaBottomConsole({
       .filter((c): c is Card => c !== undefined);
   }, [localPlayer.hand, selectedCardIds]);
 
-  const compactTurnLabel = isLocalTurn
-    ? pendingBombCount > 0
-      ? `BOMB +${pendingBombCount}`
-      : activeCardRequest !== null
-        ? `LOCK ${activeCardRequest.rank}${lockSymbol}`
-        : localPlayer.isCardless
-          ? "CARDLESS"
-          : "YOUR TURN"
-    : `${currentPlayerName.slice(0, 10).toUpperCase()}'S TURN`;
-
-  const fullTurnLabel = isLocalTurn
-    ? pendingBombCount > 0
-      ? `BOMB +${pendingBombCount} · DEFEND OR DRAW`
-      : activeCardRequest !== null
-        ? `LOCKED ${activeCardRequest.rank}${lockSymbol} · PLAY OR COUNTER`
-        : localPlayer.isCardless
-          ? "CARDLESS · DRAW 1"
-          : "YOUR TURN"
-    : `${currentPlayerName.toUpperCase()}'S TURN`;
+  const statusLine = useMemo(() => {
+    if (errorToast) {
+      return { kind: "error" as const, text: errorToast };
+    }
+    if (isLocalTurn && liveValidation !== null) {
+      if (liveValidation.ok) {
+        const text = liveValidation.move.wouldWin
+          ? "Winning finish ready"
+          : liveValidation.move.isBombBlock
+            ? "Ace Shield — cancels bomb"
+            : liveValidation.move.bombRedirect === "KICKBACK"
+              ? "Kickback — redirects bomb"
+              : liveValidation.move.bombRedirect === "SELF_JUMP"
+                ? "Self-Jump — forwards bomb"
+                : liveValidation.move.isJokerRequestDefense
+                  ? selectedCardIds.length === 1
+                    ? "Joker Defense — strips rank lock"
+                    : "2-Joker Defense — opens table color"
+                  : liveValidation.move.sequence.kind === "QUESTION_UNANSWERED"
+                    ? "Unanswered Question (+1 draw)"
+                    : liveValidation.move.sequence.kind.replaceAll("_", " ");
+        return { kind: "valid" as const, text };
+      }
+      return { kind: "error" as const, text: liveValidation.message };
+    }
+    if (mustDrawHint) {
+      return { kind: "hint" as const, text: mustDrawHint };
+    }
+    return null;
+  }, [errorToast, isLocalTurn, liveValidation, mustDrawHint, selectedCardIds.length]);
 
   return (
     <section
@@ -130,101 +130,54 @@ export function ArenaBottomConsole({
         "pointer-events-none relative z-20 flex w-full flex-col items-center transition-all duration-300",
         "pr-[max(0.375rem,env(safe-area-inset-right))] pl-[max(0.375rem,env(safe-area-inset-left))] sm:px-4",
         isCompactLandscape
-          ? "pb-[max(0.25rem,env(safe-area-inset-bottom))]"
-          : "pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:pb-2.5",
+          ? "pb-[max(0.2rem,env(safe-area-inset-bottom))]"
+          : "pb-[max(0.45rem,env(safe-area-inset-bottom))] sm:pb-2",
         isIntroPlaying ? "translate-y-4 opacity-0" : "translate-y-0 opacity-100"
       ].join(" ")}
     >
-      {/* Inline Move Explanation / Must-Draw Guidance / Error Toast */}
+      {/* Clean Borderless Status Typography (Zero Oval Backgrounds) */}
       <AnimatePresence mode="wait">
-        {errorToast ? (
+        {statusLine && (
           <motion.div
-            key="err-toast"
-            role="alert"
-            initial={reducedMotion ? false : { opacity: 0, y: 6 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={reducedMotion ? undefined : { opacity: 0, y: 6 }}
-            className="mb-1 inline-flex max-w-[94vw] items-center gap-1.5 rounded-xl border border-rose-500/65 bg-rose-950/92 px-3 py-1 text-center text-[10px] font-semibold text-rose-100 shadow-lg backdrop-blur-md sm:mb-1.5 sm:gap-2 sm:px-3.5 sm:py-1.5 sm:text-[11px]"
-          >
-            <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-rose-400" />
-            <span>{errorToast}</span>
-          </motion.div>
-        ) : isLocalTurn && liveValidation !== null ? (
-          <motion.div
-            key={liveValidation.ok ? "valid-move" : `invalid-${liveValidation.code}`}
-            role="status"
+            key={`${statusLine.kind}-${statusLine.text}`}
+            role={statusLine.kind === "error" ? "alert" : "status"}
             aria-live="polite"
-            initial={reducedMotion ? false : { opacity: 0, y: 6 }}
+            initial={reducedMotion ? false : { opacity: 0, y: 4 }}
             animate={{ opacity: 1, y: 0 }}
-            exit={reducedMotion ? undefined : { opacity: 0, y: 6 }}
+            exit={reducedMotion ? undefined : { opacity: 0, y: 4 }}
             className={[
-              "mb-1 inline-flex max-w-[94vw] items-center gap-1.5 rounded-xl border px-3 py-1 text-center text-[10px] font-semibold shadow-lg backdrop-blur-md sm:mb-1.5 sm:max-w-xl sm:gap-2 sm:px-3.5 sm:py-1.5 sm:text-[11px]",
-              liveValidation.ok
-                ? "border-emerald-400/55 bg-emerald-950/88 text-emerald-100"
-                : "border-rose-400/60 bg-rose-950/90 text-rose-100"
+              "mb-0.5 inline-flex max-w-[92vw] items-center gap-1.5 text-center text-[11px] font-bold tracking-wide drop-shadow-[0_2px_6px_rgba(0,0,0,0.98)]",
+              statusLine.kind === "error"
+                ? "text-rose-300"
+                : statusLine.kind === "valid"
+                  ? "text-emerald-300"
+                  : "text-amber-200"
             ].join(" ")}
           >
-            {liveValidation.ok ? (
-              <>
-                <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
-                <span>
-                  {liveValidation.move.wouldWin
-                    ? "Winning finish ready — press Play or Enter!"
-                    : liveValidation.move.isBombBlock
-                      ? "Valid Ace Shield — cancels active bomb"
-                      : liveValidation.move.bombRedirect === "KICKBACK"
-                        ? "Valid Kickback — redirects active bomb backward"
-                        : liveValidation.move.bombRedirect === "SELF_JUMP"
-                          ? "Valid Self-Jump — forwards active bomb to next player"
-                          : liveValidation.move.isJokerRequestDefense
-                            ? selectedCardIds.length === 1
-                              ? "Valid Joker Defense — strips rank lock, keeps suit"
-                              : "Valid 2-Joker Defense — opens table to last Joker color"
-                            : liveValidation.move.sequence.kind === "QUESTION_UNANSWERED"
-                              ? "Valid Unanswered Question (you will draw 1 penalty card)"
-                              : `Valid ${liveValidation.move.sequence.kind.replaceAll("_", " ")}`}
-                </span>
-              </>
+            {statusLine.kind === "valid" ? (
+              <KadiCheckIcon className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
             ) : (
-              <>
-                <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-rose-400" />
-                <span>{liveValidation.message}</span>
-              </>
+              <KadiAlertIcon
+                className={`h-3.5 w-3.5 shrink-0 ${
+                  statusLine.kind === "error" ? "text-rose-400" : "text-amber-300"
+                }`}
+              />
             )}
+            <span>{statusLine.text}</span>
           </motion.div>
-        ) : mustDrawHint !== null ? (
-          <motion.div
-            key="must-draw-hint"
-            role="status"
-            aria-live="polite"
-            initial={reducedMotion ? false : { opacity: 0, y: 6 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={reducedMotion ? undefined : { opacity: 0, y: 6 }}
-            className="mb-1 inline-flex max-w-[94vw] items-center gap-2 rounded-xl border border-amber-400/50 bg-[#17191C]/90 px-3 py-1 text-center text-[10px] font-semibold text-amber-200 shadow-lg backdrop-blur-md sm:mb-1.5 sm:px-3.5 sm:py-1.5 sm:text-[11px]"
-          >
-            <span>{mustDrawHint}</span>
-          </motion.div>
-        ) : null}
+        )}
       </AnimatePresence>
 
-      {/* Selected Combo Stack Tray */}
+      {/* Subtle Combo Sequence Chips (only when 2+ cards staged — no bulky container) */}
       <AnimatePresence>
         {orderedSelectedCards.length >= 2 && (
           <motion.div
             data-allow-scroll="true"
-            initial={reducedMotion ? false : { opacity: 0, y: 6 }}
+            initial={reducedMotion ? false : { opacity: 0, y: 4 }}
             animate={{ opacity: 1, y: 0 }}
-            exit={reducedMotion ? undefined : { opacity: 0, y: 6 }}
-            className={[
-              "pointer-events-auto mb-1 flex max-w-[96vw] items-center gap-1 rounded-xl border border-[#C49A52]/40 bg-[#0E1218]/92 px-2.5 py-1 shadow-xl backdrop-blur-md sm:mb-1.5 sm:max-w-4xl",
-              isCompactLandscape
-                ? "flex-nowrap overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-                : "flex-wrap justify-center"
-            ].join(" ")}
+            exit={reducedMotion ? undefined : { opacity: 0, y: 4 }}
+            className="pointer-events-auto mb-1 flex max-w-[94vw] items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
           >
-            <span className="mr-1 shrink-0 text-[9px] font-extrabold uppercase tracking-widest text-[#E6C987]">
-              Stack:
-            </span>
             {orderedSelectedCards.map((card, idx) => {
               const accent = isJokerCard(card)
                 ? card.jokerColor === "RED"
@@ -239,16 +192,15 @@ export function ArenaBottomConsole({
                 <span key={card.id} className="inline-flex shrink-0 items-center gap-1">
                   <button
                     type="button"
-                    title={`Remove ${label} from stack`}
+                    title={`Remove ${label}`}
                     onClick={() => onToggleCard(card.id)}
-                    className="inline-flex items-center gap-1 rounded-lg border border-white/15 bg-[#171C25] px-2 py-0.5 font-mono text-[11px] font-black text-white transition hover:border-rose-400/70 hover:bg-rose-950/50"
+                    className="inline-flex items-center gap-1 border-b border-white/25 bg-black/45 px-1.5 py-0.5 font-mono text-[10px] font-black text-white backdrop-blur-xs transition hover:border-rose-400 hover:text-rose-200"
                   >
-                    <span className="text-[9px] text-amber-300">{idx + 1}.</span>
                     <span style={{ color: accent }}>{label}</span>
-                    <X className="h-3 w-3 text-neutral-400" />
+                    <KadiCloseIcon className="h-2.5 w-2.5 text-neutral-400" />
                   </button>
                   {idx < orderedSelectedCards.length - 1 && (
-                    <span className="text-[10px] text-neutral-500">→</span>
+                    <span className="text-[10px] text-neutral-400">→</span>
                   )}
                 </span>
               );
@@ -257,56 +209,20 @@ export function ArenaBottomConsole({
         )}
       </AnimatePresence>
 
-      {/* Contextual Action Bar */}
+      {/* Minimalist Low-Profile Action Strip (No Giant Oval Pill) */}
       <div
         className={[
-          "pointer-events-auto flex max-w-full flex-wrap items-center justify-center rounded-2xl border border-[#C49A52]/30 bg-[#12151B]/88 shadow-2xl backdrop-blur-md",
-          isCompactLandscape
-            ? "mb-0.5 gap-1 px-2 py-1"
-            : "mb-1 gap-1.5 px-2.5 py-1.5 sm:mb-1.5 sm:gap-2 sm:px-3.5 sm:py-2"
+          "pointer-events-auto relative flex max-w-full items-center justify-center gap-1.5 sm:gap-2",
+          isCompactLandscape ? "mb-0.5" : "mb-1"
         ].join(" ")}
       >
-        <button
-          type="button"
-          title={`Your skin: ${localSkin.name} — tap to change`}
-          onClick={onOpenSettings}
-          className="hidden items-center gap-1.5 rounded-xl border px-2 py-1 text-[10px] font-bold transition hover:brightness-110 md:inline-flex"
-          style={{
-            backgroundColor: localSkin.swatchPrimary,
-            borderColor: `${localSkin.swatchAccent}88`,
-            color: localSkin.swatchAccent
-          }}
-        >
-          <span className="text-xs">{localSkin.badgeGlyph}</span>
-          <span className="text-white">{localSkin.name.split(" ")[0]}</span>
-        </button>
-
-        <span
-          className={[
-            "whitespace-nowrap rounded-lg px-2 py-1 text-[10px] font-black tracking-wider sm:px-2.5 sm:text-[11px]",
-            isLocalTurn
-              ? "bg-emerald-400/20 text-emerald-300"
-              : "bg-neutral-800 text-neutral-400"
-          ].join(" ")}
-        >
-          <span className="sm:hidden">{compactTurnLabel}</span>
-          <span className="hidden sm:inline">{fullTurnLabel}</span>
-        </span>
-
-        {localPlayer.hasDeclaredKadi && (
-          <span className="whitespace-nowrap rounded-lg bg-amber-400 px-2 py-1 text-[10px] font-black text-neutral-950 sm:px-2.5 sm:text-[11px]">
-            NIKO KADI!
-          </span>
-        )}
-
         {canLocalDeclareNow && (
           <button
             type="button"
             onClick={onDeclareKadi}
-            className="animate-pulse whitespace-nowrap rounded-xl bg-gradient-to-r from-amber-300 to-amber-500 px-2.5 py-1 text-[11px] font-black text-neutral-950 shadow-lg sm:px-3.5 sm:py-1.5 sm:text-xs"
+            className="animate-pulse whitespace-nowrap rounded-md bg-gradient-to-r from-amber-300 to-amber-500 px-2.5 py-1 text-[11px] font-black text-neutral-950 shadow-lg"
           >
-            CALL NIKO KADI!
-            <span className="hidden sm:inline"> (K)</span>
+            NIKO KADI!
           </button>
         )}
 
@@ -315,13 +231,13 @@ export function ArenaBottomConsole({
             type="button"
             onClick={onToggleDeclareKadiOnPlay}
             className={[
-              "whitespace-nowrap rounded-xl border px-2.5 py-1 text-[11px] font-extrabold transition sm:px-3 sm:py-1.5 sm:text-xs",
+              "whitespace-nowrap rounded-md border px-2 py-1 text-[10px] font-extrabold transition sm:text-[11px]",
               declareKadiOnPlay
                 ? "border-amber-200 bg-amber-400 text-neutral-950"
-                : "border-amber-400/60 bg-amber-400/15 text-amber-200"
+                : "border-amber-400/60 bg-black/55 text-amber-200 backdrop-blur-sm"
             ].join(" ")}
           >
-            ★ Play + Niko Kadi
+            ★ +KADI
           </button>
         )}
 
@@ -330,19 +246,22 @@ export function ArenaBottomConsole({
           disabled={!isLocalTurn || canLocalChooseSuit}
           onClick={onDraw}
           className={[
-            "inline-flex items-center gap-1 whitespace-nowrap rounded-xl border px-2.5 py-1 text-[11px] font-bold transition disabled:opacity-35 sm:gap-1.5 sm:px-3.5 sm:py-1.5 sm:text-xs",
+            "inline-flex items-center gap-1.5 whitespace-nowrap rounded-md border px-2.5 py-1 text-[11px] font-bold backdrop-blur-sm transition disabled:opacity-35 sm:px-3 sm:py-1.5 sm:text-xs",
             pendingBombCount > 0 && isLocalTurn
-              ? "border-rose-400 bg-rose-500/25 text-rose-100 hover:bg-rose-500/35"
-              : "border-white/15 bg-neutral-800/90 text-neutral-100 hover:bg-neutral-700"
+              ? "border-rose-400/80 bg-rose-950/75 text-rose-100 hover:bg-rose-900/85"
+              : "border-white/15 bg-[#0B0E14]/75 text-neutral-100 hover:border-[#E6C987]/60"
           ].join(" ")}
         >
           {pendingBombCount > 0 ? (
             <>
-              <Flame className="h-3.5 w-3.5 text-rose-400" />
-              Draw +{pendingBombCount}
+              <KadiBombIcon className="h-3.5 w-3.5 text-rose-400" />
+              +{pendingBombCount}
             </>
           ) : (
-            "Draw Card"
+            <>
+              <KadiDeckDrawIcon className="h-3.5 w-3.5 text-[#E6C987]" />
+              Draw
+            </>
           )}
         </button>
 
@@ -355,45 +274,81 @@ export function ArenaBottomConsole({
             (liveValidation !== null && !liveValidation.ok)
           }
           onClick={onPlaySelected}
-          className="inline-flex items-center gap-1 whitespace-nowrap rounded-xl bg-gradient-to-r from-[#C49A52] to-[#E6C987] px-3 py-1 text-[11px] font-black text-neutral-950 shadow-lg transition hover:brightness-110 disabled:opacity-35 sm:gap-1.5 sm:px-4 sm:py-1.5 sm:text-xs"
+          className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-md bg-gradient-to-r from-[#C49A52] to-[#E6C987] px-3 py-1 text-[11px] font-black text-neutral-950 shadow-lg transition hover:brightness-110 disabled:opacity-30 sm:px-4 sm:py-1.5 sm:text-xs"
         >
-          <Play className="h-3 w-3 fill-current sm:h-3.5 sm:w-3.5" />
+          <KadiPlayIcon className="h-3 w-3 sm:h-3.5 sm:w-3.5" />
           {liveValidation?.ok && liveValidation.move.wouldWin
-            ? "WIN ROUND!"
-            : `Play (${selectedCardIds.length})`}
+            ? "WIN"
+            : selectedCardIds.length > 0
+              ? `Play (${selectedCardIds.length})`
+              : "Play"}
         </button>
 
         {selectedCardIds.length > 0 && (
           <button
             type="button"
+            aria-label="Clear selected cards"
+            title="Clear selection"
             onClick={onClearSelection}
-            className="whitespace-nowrap rounded-lg px-1.5 py-1 text-[11px] font-semibold text-neutral-400 hover:text-white sm:px-2"
+            className="flex h-7 w-7 items-center justify-center rounded-md border border-white/12 bg-[#0B0E14]/70 text-neutral-300 backdrop-blur-sm transition hover:border-rose-400/60 hover:text-white sm:h-8 sm:w-8"
           >
-            Clear
+            <KadiCloseIcon className="h-3.5 w-3.5" />
           </button>
         )}
 
         <button
           type="button"
-          title="Cycle hand sort mode (S)"
+          title={`Sort hand: ${HAND_SORT_LABELS[handSortMode]} (S)`}
+          aria-label="Cycle hand sort mode"
           onClick={onCycleHandSort}
-          className="inline-flex items-center gap-1 whitespace-nowrap rounded-xl border border-white/15 bg-black/40 px-2 py-1 text-[10px] font-semibold text-neutral-200 transition hover:border-[#E6C987]/60 hover:text-white sm:px-2.5 sm:py-1.5 sm:text-[11px]"
+          className="inline-flex items-center gap-1 whitespace-nowrap rounded-md border border-white/12 bg-[#0B0E14]/70 px-2 py-1 text-[10px] font-bold text-neutral-200 backdrop-blur-sm transition hover:border-[#E6C987]/60 sm:py-1.5 sm:text-[11px]"
         >
-          <ArrowUpDown className="h-3 w-3 text-[#E6C987]" />
-          <span>{HAND_SORT_LABELS[handSortMode]}</span>
+          <KadiSortIcon className="h-3.5 w-3.5 text-[#E6C987]" />
+          <span className="hidden sm:inline">{HAND_SORT_LABELS[handSortMode]}</span>
         </button>
 
-        <div className="hidden items-center gap-1 border-l border-white/10 pl-2 md:flex">
-          {REACTIONS.map((emoji) => (
-            <button
-              key={emoji}
-              type="button"
-              onClick={() => onSendReaction(emoji)}
-              className="flex h-7 w-7 items-center justify-center rounded-lg text-sm transition hover:scale-125 hover:bg-white/10"
-            >
-              {emoji}
-            </button>
-          ))}
+        {/* Single Grouped Emoji Popover Trigger (Desktop & Mobile) */}
+        <div className="relative">
+          <button
+            type="button"
+            title="Send reaction"
+            aria-label="Open reactions"
+            aria-expanded={emojiTrayOpen}
+            onClick={() => setEmojiTrayOpen((v) => !v)}
+            className={[
+              "flex h-7 w-7 items-center justify-center rounded-md border backdrop-blur-sm transition sm:h-8 sm:w-8",
+              emojiTrayOpen
+                ? "border-[#E6C987] bg-[#C49A52]/25 text-[#E6C987]"
+                : "border-white/12 bg-[#0B0E14]/70 text-neutral-200 hover:border-[#E6C987]/60 hover:text-[#E6C987]"
+            ].join(" ")}
+          >
+            <KadiEmojiIcon className="h-4 w-4" />
+          </button>
+
+          <AnimatePresence>
+            {emojiTrayOpen && (
+              <motion.div
+                initial={reducedMotion ? false : { opacity: 0, y: 6, scale: 0.94 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={reducedMotion ? undefined : { opacity: 0, y: 6, scale: 0.94 }}
+                className="absolute right-0 bottom-full mb-2 flex items-center gap-1 rounded-lg border border-[#C49A52]/45 bg-[#0B0E14]/94 px-2 py-1 shadow-2xl backdrop-blur-md"
+              >
+                {REACTIONS.map((emoji) => (
+                  <button
+                    key={emoji}
+                    type="button"
+                    onClick={() => {
+                      onSendReaction(emoji);
+                      setEmojiTrayOpen(false);
+                    }}
+                    className="flex h-7 w-7 items-center justify-center rounded text-base transition hover:scale-125 hover:bg-white/10 active:scale-110"
+                  >
+                    {emoji}
+                  </button>
+                ))}
+              </motion.div>
+            )}
+          </AnimatePresence>
         </div>
       </div>
 

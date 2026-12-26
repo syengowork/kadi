@@ -1,14 +1,20 @@
 "use client";
 
 import { useFrame, useThree } from "@react-three/fiber";
-import { Activity, Layers, Zap } from "lucide-react";
-import { type MutableRefObject, useEffect, useRef } from "react";
+import { type MutableRefObject, useEffect, useRef, useState } from "react";
 import * as THREE from "three";
+import {
+  KadiAlertIcon,
+  KadiGaugeIcon,
+  KadiTable2DIcon
+} from "@/components/icons/KadiIcons";
 import { resetCardTextureCacheForContextRestore } from "@/lib/card-texture-cache";
 
 const WARMUP_SECONDS = 4.0;
 const LOW_FPS_FRAME_TIME_MS = 50; // <20 FPS sustained
 const CONSECUTIVE_SLOW_WINDOWS = 6; // 3 full seconds of sustained low FPS
+const MAX_SPARKLINE_SAMPLES = 12;
+const IS_DEV = process.env.NODE_ENV !== "production";
 
 export interface RenderPerfStats {
   readonly fps: number;
@@ -18,6 +24,7 @@ export interface RenderPerfStats {
   readonly textures: number;
   readonly geometries: number;
   readonly jsHeapMb: number | null;
+  readonly fpsHistory: readonly number[];
 }
 
 export interface WebGLContextActions {
@@ -29,6 +36,16 @@ interface PerformanceWithMemory extends Performance {
   readonly memory?: {
     readonly usedJSHeapSize: number;
   };
+}
+
+function formatCompactCount(value: number): string {
+  if (value >= 1_000_000) {
+    return `${(value / 1_000_000).toFixed(1)}M`;
+  }
+  if (value >= 1_000) {
+    return `${(value / 1_000).toFixed(1)}k`;
+  }
+  return String(value);
 }
 
 function measureVisibleSceneGeometry(scene: THREE.Scene): {
@@ -102,6 +119,7 @@ export function ArenaWebGLGuard({
   const warmupElapsedRef = useRef<number>(0);
   const slowWindowsRef = useRef<number>(0);
   const didNotifyLowFpsRef = useRef<boolean>(false);
+  const fpsHistoryRef = useRef<number[]>([]);
   const loseExtRef = useRef<WEBGL_lose_context | null>(null);
 
   const onContextLostRef = useRef(onContextLost);
@@ -115,6 +133,10 @@ export function ArenaWebGLGuard({
     onStatsUpdateRef.current = onStatsUpdate;
     onAutoDowngradeRef.current = onAutoDowngradeQuality;
   }, [onContextLost, onContextRestored, onStatsUpdate, onAutoDowngradeQuality]);
+
+  useEffect(() => {
+    slowWindowsRef.current = 0;
+  }, [highQuality]);
 
   useEffect(() => {
     const canvas = gl.domElement;
@@ -131,7 +153,6 @@ export function ArenaWebGLGuard({
     };
 
     const handleVisibilityChange = () => {
-      // Reset sampling accumulators after backgrounding so tab switches never cause false low-FPS alerts
       frameCountRef.current = 0;
       accumSecRef.current = 0;
       slowWindowsRef.current = 0;
@@ -143,6 +164,7 @@ export function ArenaWebGLGuard({
 
     contextActionsRef.current = {
       simulateLoseContext: () => {
+        if (!IS_DEV) return false;
         const rawGl = gl.getContext();
         const ext =
           loseExtRef.current ?? rawGl.getExtension("WEBGL_lose_context");
@@ -208,6 +230,12 @@ export function ArenaWebGLGuard({
       return;
     }
 
+    const nextHistory = [
+      ...fpsHistoryRef.current.slice(-(MAX_SPARKLINE_SAMPLES - 1)),
+      fps
+    ];
+    fpsHistoryRef.current = nextHistory;
+
     const perfWithMem = performance as PerformanceWithMemory;
     const jsHeapMb =
       perfWithMem.memory !== undefined
@@ -230,7 +258,8 @@ export function ArenaWebGLGuard({
       triangles: measured.triangles,
       textures: gl.info.memory.textures,
       geometries: gl.info.memory.geometries,
-      jsHeapMb
+      jsHeapMb,
+      fpsHistory: nextHistory
     });
   });
 
@@ -242,10 +271,14 @@ export interface PerfStatsHUDProps {
   readonly highQuality: boolean;
   readonly activeAnimations: number;
   readonly onToggleQuality?: () => void;
-  readonly onSimulateContextLoss: () => void;
+  readonly onSimulateContextLoss?: () => void;
   readonly onSwitchTo2D: () => void;
 }
 
+/**
+ * Minimalist docked 3D telemetry strip designed to sit directly beneath the top-right
+ * HUD icons. Uses an absolute dropdown panel so expanding never shifts layout height.
+ */
 export function PerfStatsHUD({
   stats,
   highQuality,
@@ -254,95 +287,188 @@ export function PerfStatsHUD({
   onSimulateContextLoss,
   onSwitchTo2D
 }: PerfStatsHUDProps) {
-  const fpsColor =
+  const [expanded, setExpanded] = useState<boolean>(false);
+
+  const tier =
     stats === null
-      ? "text-neutral-300"
+      ? "idle"
       : stats.fps >= 50
-        ? "text-emerald-300"
+        ? "good"
         : stats.fps >= 30
-          ? "text-amber-300"
-          : "text-rose-400";
+          ? "warn"
+          : "crit";
+
+  const accentHex =
+    tier === "good"
+      ? "#34D399"
+      : tier === "warn"
+        ? "#FBBF24"
+        : tier === "crit"
+          ? "#FB7185"
+          : "#94A3B8";
+
+  const fpsColor =
+    tier === "good"
+      ? "text-emerald-300"
+      : tier === "warn"
+        ? "text-amber-300"
+        : tier === "crit"
+          ? "text-rose-400"
+          : "text-neutral-300";
+
+  const history = stats?.fpsHistory ?? [];
 
   return (
-    <div className="pointer-events-auto absolute top-2 right-3 z-20 flex w-60 flex-col gap-2 rounded-2xl border border-sky-400/35 bg-[#0C1118]/92 p-3 font-mono text-[10px] shadow-2xl backdrop-blur-md">
-      <div className="flex items-center justify-between border-b border-white/10 pb-1.5">
-        <span className="inline-flex items-center gap-1.5 font-bold text-sky-300">
-          <Activity className="h-3.5 w-3.5" />
-          3D PERF MONITOR
+    <div className="relative flex flex-col items-end font-mono text-[10px] tabular-nums select-none">
+      {/* Compact Docked Telemetry Strip (Aligns Flush Under Top-Right Icons) */}
+      <button
+        type="button"
+        aria-expanded={expanded}
+        title={expanded ? "Collapse 3D telemetry" : "Expand 3D telemetry"}
+        onClick={() => setExpanded((prev) => !prev)}
+        className="flex h-6 items-center gap-1.5 rounded-md border border-white/12 bg-[#0B0E14]/76 px-2 backdrop-blur-sm transition hover:border-[#E6C987]/55"
+        style={{ borderRight: `2px solid ${accentHex}` }}
+      >
+        <span
+          className="h-1.5 w-1.5 shrink-0 rounded-full"
+          style={{
+            backgroundColor: accentHex,
+            boxShadow: `0 0 6px ${accentHex}`
+          }}
+        />
+
+        <span className={`font-black tracking-tight ${fpsColor}`}>
+          {stats ? `${stats.fps}` : "--"}
+          <span className="ml-0.5 text-[8px] font-bold opacity-75">FPS</span>
         </span>
-        {onToggleQuality ? (
-          <button
-            type="button"
-            title="Toggle High / Low-FX Graphics"
-            onClick={onToggleQuality}
-            className="rounded border border-[#E6C987]/35 bg-white/10 px-1.5 py-0.5 text-[9px] font-bold text-[#E6C987] transition hover:bg-[#C49A52]/25"
+
+        <span className="text-white/20">·</span>
+
+        <span className="text-[9px] text-neutral-300">
+          {stats ? `${stats.frameTimeMs}ms` : "--ms"}
+        </span>
+
+        {/* Live 12-sample micro frame-rate sparkline */}
+        {history.length > 1 && (
+          <span
+            aria-hidden="true"
+            className="hidden h-2.5 items-end gap-[1.5px] sm:inline-flex"
           >
-            {highQuality ? "HIGH" : "LOW-FX"}
-          </button>
-        ) : (
-          <span className="rounded bg-white/10 px-1.5 py-0.5 text-[9px] font-bold text-[#E6C987]">
-            {highQuality ? "HIGH" : "LOW-FX"}
+            {history.map((sample, idx) => {
+              const heightPct = Math.max(20, Math.min(100, (sample / 60) * 100));
+              const barColor =
+                sample >= 50
+                  ? "#34D399"
+                  : sample >= 30
+                    ? "#FBBF24"
+                    : "#FB7185";
+              return (
+                <span
+                  key={idx}
+                  className="w-[2px]"
+                  style={{
+                    height: `${heightPct}%`,
+                    backgroundColor: barColor,
+                    opacity: idx === history.length - 1 ? 1 : 0.6
+                  }}
+                />
+              );
+            })}
           </span>
         )}
-      </div>
 
-      {stats === null ? (
-        <p className="text-neutral-400">Sampling WebGL telemetry...</p>
-      ) : (
-        <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-neutral-300">
-          <div className="flex justify-between">
-            <span className="text-neutral-500">FPS</span>
-            <span className={`font-bold ${fpsColor}`}>{stats.fps}</span>
+        <span className="text-[8px] font-bold tracking-wider text-[#E6C987]">
+          {highQuality ? "HI" : "LO"}
+        </span>
+
+        <svg
+          viewBox="0 0 12 12"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.8"
+          className={`h-2.5 w-2.5 text-neutral-400 transition-transform duration-200 ${
+            expanded ? "rotate-180" : ""
+          }`}
+        >
+          <path d="M2.5 4.5L6 8L9.5 4.5" />
+        </svg>
+      </button>
+
+      {/* Absolute Expandable Panel (Zero Header Height Shift) */}
+      {expanded && (
+        <div
+          className="absolute top-full right-0 z-30 mt-1 flex w-44 flex-col gap-2 rounded-md border border-white/12 bg-[#0B0E14]/92 p-2.5 shadow-2xl backdrop-blur-md"
+          style={{ borderRight: `2px solid ${accentHex}` }}
+        >
+          {stats === null ? (
+            <p className="text-[10px] text-neutral-400">Sampling WebGL...</p>
+          ) : (
+            <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-[10px] text-neutral-300">
+              <div className="flex justify-between">
+                <span className="text-neutral-500">DRAWS</span>
+                <span className="font-bold text-white">{stats.drawCalls}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-neutral-500">TRIS</span>
+                <span className="font-bold text-white">
+                  {formatCompactCount(stats.triangles)}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-neutral-500">TEX</span>
+                <span>{stats.textures}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-neutral-500">GEOS</span>
+                <span>{stats.geometries}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-neutral-500">ANIMS</span>
+                <span>{activeAnimations}</span>
+              </div>
+              {stats.jsHeapMb !== null && (
+                <div className="flex justify-between">
+                  <span className="text-neutral-500">HEAP</span>
+                  <span>{stats.jsHeapMb}M</span>
+                </div>
+              )}
+            </div>
+          )}
+
+          <div className="flex items-center gap-1.5 border-t border-white/10 pt-2">
+            {onToggleQuality && (
+              <button
+                type="button"
+                onClick={onToggleQuality}
+                className="inline-flex flex-1 items-center justify-center gap-1 rounded border border-[#E6C987]/35 bg-[#C49A52]/15 py-1 text-[9px] font-black text-[#E6C987] transition hover:bg-[#C49A52]/25"
+              >
+                <KadiGaugeIcon className="h-3 w-3" />
+                {highQuality ? "HIGH" : "LOW-FX"}
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={onSwitchTo2D}
+              className="inline-flex flex-1 items-center justify-center gap-1 rounded border border-white/15 bg-white/5 py-1 text-[9px] font-bold text-neutral-200 transition hover:border-[#E6C987]"
+            >
+              <KadiTable2DIcon className="h-3 w-3 text-[#E6C987]" />
+              2D
+            </button>
           </div>
-          <div className="flex justify-between">
-            <span className="text-neutral-500">Frame</span>
-            <span>{stats.frameTimeMs}ms</span>
-          </div>
-          <div className="flex justify-between">
-            <span className="text-neutral-500">Draws</span>
-            <span className="text-white">{stats.drawCalls}</span>
-          </div>
-          <div className="flex justify-between">
-            <span className="text-neutral-500">Tris</span>
-            <span className="text-white">{stats.triangles.toLocaleString()}</span>
-          </div>
-          <div className="flex justify-between">
-            <span className="text-neutral-500">Tex</span>
-            <span>{stats.textures}</span>
-          </div>
-          <div className="flex justify-between">
-            <span className="text-neutral-500">Geos</span>
-            <span>{stats.geometries}</span>
-          </div>
-          <div className="flex justify-between">
-            <span className="text-neutral-500">Anims</span>
-            <span>{activeAnimations}</span>
-          </div>
-          <div className="flex justify-between">
-            <span className="text-neutral-500">Heap</span>
-            <span>{stats.jsHeapMb !== null ? `${stats.jsHeapMb}MB` : "n/a"}</span>
-          </div>
+
+          {IS_DEV && onSimulateContextLoss && (
+            <button
+              type="button"
+              onClick={onSimulateContextLoss}
+              className="inline-flex w-full items-center justify-center gap-1 rounded border border-rose-400/35 bg-rose-950/50 py-1 text-[9px] font-bold text-rose-300 transition hover:border-rose-400 hover:bg-rose-900/60"
+            >
+              <KadiAlertIcon className="h-3 w-3" />
+              Dev: Test Context Loss
+            </button>
+          )}
         </div>
       )}
-
-      <div className="flex gap-1.5 border-t border-white/10 pt-2">
-        <button
-          type="button"
-          onClick={onSimulateContextLoss}
-          className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg border border-rose-400/40 bg-rose-500/15 py-1 text-[9px] font-bold text-rose-200 hover:bg-rose-500/25"
-        >
-          <Zap className="h-3 w-3" />
-          Test Loss
-        </button>
-        <button
-          type="button"
-          onClick={onSwitchTo2D}
-          className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg border border-white/15 bg-white/5 py-1 text-[9px] font-bold text-neutral-200 hover:border-[#E6C987]"
-        >
-          <Layers className="h-3 w-3 text-[#E6C987]" />
-          2D Mode
-        </button>
-      </div>
     </div>
   );
 }

@@ -1,26 +1,29 @@
 "use client";
 
 import type { TurnDeadline } from "@kadi/shared";
-import { Clock } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { KadiStopwatchIcon } from "@/components/icons/KadiIcons";
 import { audioDirector } from "@/lib/audio-director";
 
 export interface TurnTimerFuseProps {
   readonly deadline: TurnDeadline | null;
   readonly serverClockOffsetMs: number;
-  readonly activePlayerName: string;
   readonly isLocalTurn: boolean;
+  readonly compact?: boolean;
 }
 
+const RING_RADIUS = 13;
+const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
+
 /**
- * Server-authoritative turn countdown fuse bar.
- * Updates strictly inside timer callbacks (React Compiler `set-state-in-effect` clean).
+ * Minimalist HUD stopwatch with radial countdown ring (zero center-screen obstruction).
+ * Updates strictly inside timer callbacks (React Compiler clean).
  */
 export function TurnTimerFuse({
   deadline,
   serverClockOffsetMs,
-  activePlayerName,
-  isLocalTurn
+  isLocalTurn,
+  compact = false
 }: TurnTimerFuseProps) {
   const [remainingMs, setRemainingMs] = useState<number>(() =>
     deadline ? Math.max(0, deadline.deadlineAtMs - deadline.startedAtMs) : 0
@@ -29,9 +32,7 @@ export function TurnTimerFuse({
 
   useEffect(() => {
     lastTickSecRef.current = -1;
-    if (!deadline) {
-      return;
-    }
+    if (!deadline) return;
 
     const update = () => {
       const approxServerNow = Date.now() + serverClockOffsetMs;
@@ -61,65 +62,71 @@ export function TurnTimerFuse({
   if (!deadline) return null;
 
   const totalSpan = Math.max(1000, deadline.deadlineAtMs - deadline.startedAtMs);
-  const progressPct = Math.max(0, Math.min(100, (remainingMs / totalSpan) * 100));
+  const ratio = Math.max(0, Math.min(1, remainingMs / totalSpan));
   const secondsLeft = Math.ceil(remainingMs / 1000);
   const isCritical = secondsLeft <= 5;
   const isWarning = !isCritical && secondsLeft <= 9;
 
-  const barColor = isCritical
-    ? "bg-rose-500"
+  const strokeColor = isCritical
+    ? "#FB7185"
     : isWarning
-      ? "bg-amber-400"
+      ? "#FBBF24"
       : isLocalTurn
-        ? "bg-emerald-400"
-        : "bg-[#C49A52]";
+        ? "#34D399"
+        : "#E6C987";
 
-  const shellTone = isCritical
-    ? "border-rose-400/55 bg-rose-950/80"
-    : isLocalTurn
-      ? "border-emerald-400/35 bg-[#0F171A]/88"
-      : "border-white/15 bg-[#10141C]/88";
+  const textTone = isCritical
+    ? "animate-pulse text-rose-300"
+    : isWarning
+      ? "text-amber-300"
+      : isLocalTurn
+        ? "text-emerald-300"
+        : "text-[#E6C987]";
+
+  const dashOffset = RING_CIRCUMFERENCE * (1 - ratio);
 
   return (
     <div
       role="timer"
       aria-live="off"
+      title={isLocalTurn ? `Your turn: ${secondsLeft}s` : `Turn clock: ${secondsLeft}s`}
       className={[
-        "pointer-events-none flex w-full max-w-[220px] flex-col gap-1 rounded-xl border px-2.5 py-1 shadow-xl backdrop-blur-md transition-colors sm:max-w-xs sm:px-3 sm:py-1.5",
-        shellTone
+        "pointer-events-none inline-flex shrink-0 items-center gap-1 pr-1",
+        compact ? "h-7" : "h-8 md:h-9"
       ].join(" ")}
     >
-      <div className="flex items-center justify-between gap-2 text-[10px] font-bold">
-        <span
-          className={[
-            "inline-flex min-w-0 items-center gap-1 truncate uppercase tracking-wider",
-            isCritical
-              ? "text-rose-200"
-              : isLocalTurn
-                ? "text-emerald-300"
-                : "text-neutral-300"
-          ].join(" ")}
-        >
-          <Clock className="h-3 w-3 shrink-0" />
-          <span className="truncate">
-            {isLocalTurn ? "Your Clock" : `${activePlayerName}'s Clock`}
-          </span>
-        </span>
-        <span
-          className={[
-            "shrink-0 font-mono font-black",
-            isCritical ? "animate-pulse text-rose-300" : "text-[#E6C987]"
-          ].join(" ")}
-        >
-          {secondsLeft}s
-        </span>
-      </div>
-      <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
-        <div
-          className={`h-full rounded-full transition-[width] duration-100 ${barColor}`}
-          style={{ width: `${progressPct}%` }}
+      <div className="relative flex h-7 w-7 items-center justify-center">
+        <svg viewBox="0 0 32 32" className="h-7 w-7 -rotate-90">
+          <circle
+            cx="16"
+            cy="16"
+            r={RING_RADIUS}
+            fill="rgba(10, 13, 20, 0.72)"
+            stroke="rgba(255,255,255,0.14)"
+            strokeWidth="2.2"
+          />
+          <circle
+            cx="16"
+            cy="16"
+            r={RING_RADIUS}
+            fill="none"
+            stroke={strokeColor}
+            strokeWidth="2.2"
+            strokeDasharray={RING_CIRCUMFERENCE}
+            strokeDashoffset={dashOffset}
+            strokeLinecap="butt"
+          />
+        </svg>
+        <KadiStopwatchIcon
+          className="absolute h-3.5 w-3.5"
+          style={{ color: strokeColor }}
         />
       </div>
+      <span
+        className={`min-w-[22px] font-mono text-[11px] font-black drop-shadow-[0_1px_4px_rgba(0,0,0,0.95)] ${textTone}`}
+      >
+        {secondsLeft}s
+      </span>
     </div>
   );
 }

@@ -11,6 +11,16 @@ interface ScreenOrientationLike {
   readonly unlock?: () => void;
 }
 
+interface WebkitFullscreenElement extends HTMLElement {
+  webkitRequestFullscreen?: () => Promise<void> | void;
+}
+
+interface WebkitFullscreenDocument extends Document {
+  webkitFullscreenElement?: Element | null;
+  webkitFullscreenEnabled?: boolean;
+  webkitExitFullscreen?: () => Promise<void> | void;
+}
+
 export interface UseMobileOrientationParams {
   readonly preference: MobileOrientationPreference;
   readonly viewport: ArenaViewportInfo;
@@ -36,13 +46,64 @@ function getScreenOrientation(): ScreenOrientationLike | null {
   return raw as ScreenOrientationLike;
 }
 
+function getFullscreenElement(): Element | null {
+  if (typeof document === "undefined") return null;
+  const doc = document as WebkitFullscreenDocument;
+  return doc.fullscreenElement ?? doc.webkitFullscreenElement ?? null;
+}
+
 function detectFullscreenSupport(): boolean {
   if (typeof document === "undefined") return false;
-  const el = document.documentElement;
+  const doc = document as WebkitFullscreenDocument;
+  const el = document.documentElement as WebkitFullscreenElement;
   return (
-    document.fullscreenEnabled === true &&
-    typeof el.requestFullscreen === "function"
+    (doc.fullscreenEnabled === true && typeof el.requestFullscreen === "function") ||
+    (doc.webkitFullscreenEnabled === true &&
+      typeof el.webkitRequestFullscreen === "function")
   );
+}
+
+async function enterEdgeToEdgeFullscreen(): Promise<boolean> {
+  if (typeof document === "undefined") return false;
+  if (getFullscreenElement() !== null) return true;
+
+  const el = document.documentElement as WebkitFullscreenElement;
+  try {
+    if (typeof el.requestFullscreen === "function") {
+      try {
+        await el.requestFullscreen({ navigationUI: "hide" });
+      } catch {
+        await el.requestFullscreen();
+      }
+      window.scrollTo(0, 0);
+      return true;
+    }
+    if (typeof el.webkitRequestFullscreen === "function") {
+      await el.webkitRequestFullscreen();
+      window.scrollTo(0, 0);
+      return true;
+    }
+  } catch {
+    return false;
+  }
+  return false;
+}
+
+async function exitEdgeToEdgeFullscreen(): Promise<void> {
+  if (typeof document === "undefined") return;
+  const doc = document as WebkitFullscreenDocument;
+  try {
+    if (doc.fullscreenElement && typeof doc.exitFullscreen === "function") {
+      await doc.exitFullscreen();
+    } else if (
+      doc.webkitFullscreenElement &&
+      typeof doc.webkitExitFullscreen === "function"
+    ) {
+      await doc.webkitExitFullscreen();
+    }
+  } catch {
+    // Ignore already-exited fullscreen
+  }
 }
 
 export function useMobileOrientation({
@@ -52,8 +113,8 @@ export function useMobileOrientation({
   onNotice
 }: UseMobileOrientationParams): MobileOrientationController {
   const [canFullscreen] = useState<boolean>(() => detectFullscreenSupport());
-  const [isFullscreen, setIsFullscreen] = useState<boolean>(() =>
-    typeof document !== "undefined" ? Boolean(document.fullscreenElement) : false
+  const [isFullscreen, setIsFullscreen] = useState<boolean>(
+    () => getFullscreenElement() !== null
   );
   const [dismissedMismatchKey, setDismissedMismatchKey] = useState<string | null>(
     null
@@ -61,33 +122,38 @@ export function useMobileOrientation({
 
   useEffect(() => {
     const handleFsChange = () => {
-      setIsFullscreen(Boolean(document.fullscreenElement));
+      const active = getFullscreenElement() !== null;
+      setIsFullscreen(active);
+      if (active) {
+        window.scrollTo(0, 0);
+      }
     };
     document.addEventListener("fullscreenchange", handleFsChange);
+    document.addEventListener("webkitfullscreenchange", handleFsChange);
     return () => {
       document.removeEventListener("fullscreenchange", handleFsChange);
+      document.removeEventListener("webkitfullscreenchange", handleFsChange);
     };
   }, []);
 
   const toggleFullscreen = useCallback(async () => {
     if (typeof document === "undefined") return;
 
-    try {
-      if (document.fullscreenElement) {
-        await document.exitFullscreen();
+    if (getFullscreenElement() !== null) {
+      await exitEdgeToEdgeFullscreen();
+      try {
         getScreenOrientation()?.unlock?.();
-      } else if (typeof document.documentElement.requestFullscreen === "function") {
-        await document.documentElement.requestFullscreen();
-      } else {
-        onNotice?.(
-          "FULLSCREEN",
-          "Add Kadi to your Home Screen for edge-to-edge fullscreen on this device"
-        );
+      } catch {
+        // Ignore unlock rejections
       }
-    } catch {
+      return;
+    }
+
+    const entered = await enterEdgeToEdgeFullscreen();
+    if (!entered) {
       onNotice?.(
-        "FULLSCREEN UNAVAILABLE",
-        "Browser blocked fullscreen — rotate your phone directly anytime"
+        "FULLSCREEN",
+        "Add Kadi to your Home Screen for edge-to-edge fullscreen on this device"
       );
     }
   }, [onNotice]);
@@ -103,7 +169,7 @@ export function useMobileOrientation({
         try {
           orientation?.unlock?.();
         } catch {
-          // Ignore unlock rejections on unsupported browsers
+          // Ignore unlock rejections
         }
         onNotice?.("AUTO ORIENTATION", "Screen rotates freely with your device");
         return;
@@ -113,26 +179,17 @@ export function useMobileOrientation({
         next === "LANDSCAPE" ? "landscape" : "portrait";
 
       // Android Chrome/Firefox require Fullscreen before ScreenOrientation.lock() succeeds
-      if (
-        typeof document !== "undefined" &&
-        !document.fullscreenElement &&
-        typeof document.documentElement.requestFullscreen === "function"
-      ) {
-        try {
-          await document.documentElement.requestFullscreen();
-        } catch {
-          // Continue — some PWAs allow orientation.lock() without requestFullscreen()
-        }
-      }
+      await enterEdgeToEdgeFullscreen();
 
       if (orientation && typeof orientation.lock === "function") {
         try {
           await orientation.lock(lockTarget);
+          window.scrollTo(0, 0);
           onNotice?.(
-            next === "LANDSCAPE" ? "LANDSCAPE LOCKED" : "PORTRAIT LOCKED",
+            next === "LANDSCAPE" ? "LANDSCAPE" : "PORTRAIT",
             next === "LANDSCAPE"
               ? "Widescreen arena active"
-              : "One-handed portrait view active"
+              : "Portrait view active"
           );
           return;
         } catch {
@@ -147,12 +204,12 @@ export function useMobileOrientation({
       if (alreadyMatches) {
         onNotice?.(
           next === "LANDSCAPE" ? "LANDSCAPE MODE" : "PORTRAIT MODE",
-          "Viewport optimized for your screen"
+          "Viewport aligned"
         );
       } else {
         onNotice?.(
-          next === "LANDSCAPE" ? "ROTATE FOR LANDSCAPE" : "ROTATE FOR PORTRAIT",
-          "Turn your phone sideways to switch orientation"
+          next === "LANDSCAPE" ? "ROTATE SIDEWAYS" : "ROTATE UPRIGHT",
+          "Turn your phone to switch orientation"
         );
       }
     },

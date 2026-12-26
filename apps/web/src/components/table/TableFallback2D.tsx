@@ -9,12 +9,10 @@ import {
   type TurnDirection,
   isJokerCard
 } from "@kadi/game-engine";
-import { Flame, Lock, Monitor, RotateCw } from "lucide-react";
 import { SUIT_THEMES } from "@/components/cards/card-tokens";
-import {
-  CHARACTER_SKINS,
-  type CharacterSkinId
-} from "@/components/characters/character-skins";
+import type { CharacterSkinId } from "@/components/characters/character-skins";
+import { KadiBombIcon } from "@/components/icons/KadiIcons";
+import { useArenaViewport } from "@/hooks/useArenaViewport";
 import {
   CARD_BACK_TEXTURE_URL,
   getCardFaceTextureUrl
@@ -42,15 +40,10 @@ export interface TableFallback2DProps {
 }
 
 /**
- * Fully playable, zero-WebGL 2D Nairobi Midnight Lounge tabletop.
- * Activates automatically if WebGL is unsupported/unrecoverable, or manually via 2D Mode.
+ * Minimalist, high-visibility zero-WebGL 2D Nairobi Lounge tabletop.
+ * Positioned high and balanced in the viewport with zero overlapping badges.
  */
 export function TableFallback2D({
-  players,
-  playerSkins,
-  localPlayerId,
-  currentPlayerId,
-  winnerId,
   discardCards,
   drawPileCount,
   deckCycle,
@@ -60,12 +53,10 @@ export function TableFallback2D({
   activeCardRequest,
   openColor,
   isLocalTurn,
-  reducedMotion,
-  webglAvailable,
-  onDrawClick,
-  onSwitchTo3D
+  onDrawClick
 }: TableFallback2DProps) {
-  const opponents = players.filter((p) => p.id !== localPlayerId);
+  const { isCompactLandscape } = useArenaViewport();
+
   const recentDiscards = discardCards.slice(-3);
   const topDiscard = recentDiscards[recentDiscards.length - 1];
 
@@ -84,126 +75,44 @@ export function TableFallback2D({
 
   return (
     <div
-      className="relative flex h-full w-full flex-col items-center justify-center overflow-hidden px-4 pb-28 pt-16"
+      className={[
+        "relative flex h-full w-full flex-col items-center justify-center overflow-hidden px-3 sm:px-6",
+        isCompactLandscape ? "pt-6 pb-28" : "pt-10 pb-40 sm:pt-12 sm:pb-44"
+      ].join(" ")}
       style={{
         background:
-          "radial-gradient(circle at 50% 38%, #162438 0%, #0A0E16 58%, #06080D 100%)"
+          "radial-gradient(circle at 50% 42%, #142234 0%, #090D14 58%, #06080D 100%)"
       }}
     >
-      {/* Subtle 2D Fallback Mode Indicator + Return to 3D Action */}
-      <div className="pointer-events-auto absolute bottom-2 right-3 z-10 flex items-center gap-2 rounded-xl border border-[#C49A52]/35 bg-[#12161E]/90 px-3 py-1.5 text-[10px] font-bold text-neutral-300 shadow-lg backdrop-blur-md">
-        <span className="h-2 w-2 rounded-full bg-emerald-400" />
-        <span>2D TABLE MODE</span>
-        {webglAvailable && (
-          <button
-            type="button"
-            onClick={onSwitchTo3D}
-            className="ml-1 inline-flex items-center gap-1 rounded-lg border border-[#E6C987]/45 bg-[#C49A52]/20 px-2 py-0.5 text-[#E6C987] hover:bg-[#C49A52]/30"
-          >
-            <Monitor className="h-3 w-3" />
-            3D
-          </button>
-        )}
-      </div>
-
-      {/* Opponent Arc Seated Around Upper Felt */}
-      <div className="mb-3 flex w-full max-w-3xl flex-wrap items-center justify-center gap-2.5">
-        {opponents.map((opp) => {
-          const isTurn = opp.id === currentPlayerId && winnerId === null;
-          const isWin = winnerId === opp.id;
-          const skin = CHARACTER_SKINS[playerSkins[opp.id] ?? "nairobi_gold"];
-          const visibleBacks = Math.min(5, opp.cardCount);
-
-          return (
-            <div
-              key={opp.id}
-              className={[
-                "flex items-center gap-2.5 rounded-2xl border px-3 py-2 shadow-xl backdrop-blur-md transition",
-                isWin
-                  ? "border-amber-300 bg-amber-500/20 ring-2 ring-amber-300/50"
-                  : isTurn
-                    ? "border-emerald-400/80 bg-[#123B32]/85 ring-2 ring-emerald-400/35"
-                    : "border-white/15 bg-[#12161E]/85"
-              ].join(" ")}
-            >
-              <span
-                className="flex h-8 w-8 items-center justify-center rounded-xl border text-sm font-black"
-                style={{
-                  backgroundColor: skin.swatchPrimary,
-                  borderColor: skin.swatchAccent,
-                  color: skin.swatchAccent
-                }}
-              >
-                {skin.badgeGlyph}
-              </span>
-              <div className="leading-tight">
-                <p className="text-xs font-bold text-white">{opp.nickname}</p>
-                <p className="text-[10px] text-neutral-300">
-                  {opp.cardCount} {opp.cardCount === 1 ? "card" : "cards"}
-                  {opp.hasDeclaredKadi ? " · KADI!" : ""}
-                  {opp.isCardless ? " · CARDLESS" : ""}
-                </p>
-              </div>
-              {visibleBacks > 0 && (
-                <div className="ml-1 flex -space-x-3">
-                  {Array.from({ length: visibleBacks }, (_, idx) => (
-                    <div
-                      key={idx}
-                      role="img"
-                      aria-label="Opponent card back"
-                      className="h-9 w-6 rounded border border-[#C49A52]/70 bg-cover bg-center shadow"
-                      style={{
-                        backgroundImage: `url(${CARD_BACK_TEXTURE_URL})`
-                      }}
-                    />
-                  ))}
-                </div>
-              )}
-            </div>
-          );
-        })}
-      </div>
-
-      {/* Sculpted 2D Octagonal Emerald Felt Tabletop */}
+      {/* Sculpted Octagonal-Feel Emerald Felt Tabletop */}
       <div
-        className="relative flex w-full max-w-2xl flex-col items-center justify-center rounded-[3rem] border-[6px] border-[#1A1D24] px-6 py-8 shadow-[0_28px_80px_rgba(0,0,0,0.8)] md:px-12 md:py-10"
+        className={[
+          "relative flex w-full flex-col items-center justify-center rounded-[2.2rem] border-[5px] border-[#1A1D24] shadow-[0_24px_70px_rgba(0,0,0,0.82)]",
+          isCompactLandscape
+            ? "max-w-lg px-6 py-4"
+            : "max-w-xl px-5 py-7 sm:px-10 sm:py-9"
+        ].join(" ")}
         style={{
           background:
             "radial-gradient(ellipse at 50% 48%, #154A3E 0%, #0D3028 62%, #08201B 100%)",
-          boxShadow: `inset 0 0 0 2px rgba(196,154,82,0.55), 0 0 60px ${accentColor}26`
+          boxShadow: `inset 0 0 0 1.5px rgba(196,154,82,0.52), 0 0 55px ${accentColor}24`
         }}
       >
-        {/* Subtle Directional Flow Ring */}
+        {/* Subtle Directional Felt Border */}
         <div
-          className="pointer-events-none absolute inset-4 rounded-[2.4rem] border border-dashed"
-          style={{ borderColor: `${accentColor}55` }}
+          className="pointer-events-none absolute inset-3 rounded-[1.7rem] border border-dashed"
+          style={{ borderColor: `${accentColor}48` }}
         />
 
-        {/* Top Felt Telemetry Banner */}
-        <div className="relative z-10 mb-5 flex flex-wrap items-center justify-center gap-2 rounded-full border border-white/15 bg-black/40 px-4 py-1.5 text-[11px] font-extrabold tracking-wider backdrop-blur-sm">
-          <span
-            className="inline-flex items-center gap-1"
-            style={{ color: accentColor }}
-          >
-            <RotateCw
-              className={[
-                "h-3.5 w-3.5",
-                direction === -1 ? "-scale-x-100" : "",
-                !reducedMotion ? "animate-spin" : ""
-              ].join(" ")}
-              style={!reducedMotion ? { animationDuration: "8s" } : undefined}
-            />
-            {direction === 1 ? "CLOCKWISE" : "COUNTER-CW"}
-          </span>
-          <span className="text-white/30">·</span>
+        {/* Etched Minimalist Felt Telemetry (No Oval Pill Background) */}
+        <div className="relative z-10 mb-4 flex items-center justify-center gap-2 text-[11px] font-black tracking-[0.18em] uppercase drop-shadow-[0_1px_4px_rgba(0,0,0,0.85)] sm:mb-5">
           {pendingBombCount > 0 ? (
-            <span className="inline-flex items-center gap-1 text-rose-300">
-              <Flame className="h-3.5 w-3.5" />
+            <span className="inline-flex items-center gap-1.5 text-rose-300">
+              <KadiBombIcon className="h-3.5 w-3.5 text-rose-400" />
               BOMB +{pendingBombCount}
             </span>
           ) : activeCardRequest !== null ? (
-            <span className="inline-flex items-center gap-1 text-[#F5C451]">
-              <Lock className="h-3.5 w-3.5" />
+            <span className="text-[#F5C451]">
               LOCKED {activeCardRequest.rank}
               {suitTheme.symbol}
             </span>
@@ -213,26 +122,34 @@ export function TableFallback2D({
             </span>
           ) : (
             <span style={{ color: suitTheme.accent }}>
-              ACTIVE {suitTheme.symbol} {suitTheme.label.toUpperCase()}
+              {suitTheme.symbol} {suitTheme.label}
             </span>
           )}
+          <span className="text-white/25">·</span>
+          <span className="text-neutral-300">
+            {direction === 1 ? "CW ↻" : "CCW ↺"}
+          </span>
         </div>
 
-        {/* Center Pads: Draw Stack + Discard Stack */}
-        <div className="relative z-10 flex items-center justify-center gap-10 sm:gap-16">
+        {/* Center Pads: Draw Pile & Discard Stack */}
+        <div className="relative z-10 flex items-center justify-center gap-8 sm:gap-14">
           {/* Interactive Draw Pile */}
           <button
             type="button"
             disabled={!isLocalTurn || onDrawClick === undefined}
             onClick={onDrawClick}
-            className="group relative flex flex-col items-center gap-2 focus:outline-none disabled:cursor-default"
+            className="group relative flex flex-col items-center gap-1.5 focus:outline-none disabled:cursor-default"
           >
-            <div className="relative h-36 w-26 sm:h-40 sm:w-28">
+            <div
+              className={
+                isCompactLandscape
+                  ? "relative h-28 w-20"
+                  : "relative h-36 w-[104px] sm:h-40 sm:w-28"
+              }
+            >
               {drawPileCount > 0 ? (
                 <>
-                  <div
-                    className="absolute inset-0 translate-x-1 translate-y-1 rounded-xl border border-[#C49A52]/50 bg-[#0E1418]"
-                  />
+                  <div className="absolute inset-0 translate-x-1 translate-y-1 rounded-xl border border-[#C49A52]/50 bg-[#0E1418]" />
                   <div
                     role="img"
                     aria-label={`Draw pile with ${drawPileCount} cards`}
@@ -253,25 +170,21 @@ export function TableFallback2D({
                 </div>
               )}
             </div>
-            <span className="rounded-md bg-black/45 px-2 py-0.5 font-mono text-[10px] font-bold text-[#E6C987]">
-              DRAW · {drawPileCount}
-              {deckCycle > 1 ? ` (C${deckCycle})` : ""}
+            <span className="font-mono text-[10px] font-bold tracking-wider text-[#E6C987] drop-shadow">
+              DRAW {drawPileCount}
+              {deckCycle > 1 ? ` · C${deckCycle}` : ""}
             </span>
           </button>
 
-          {/* Active Bomb Core Pill between piles */}
-          {pendingBombCount > 0 && (
-            <div className="flex flex-col items-center gap-1 rounded-2xl border border-rose-400/70 bg-rose-950/90 px-3 py-2 text-center shadow-2xl">
-              <Flame className="h-5 w-5 text-rose-400" />
-              <span className="font-mono text-sm font-black text-rose-100">
-                +{pendingBombCount}
-              </span>
-            </div>
-          )}
-
           {/* Discard Stack */}
-          <div className="flex flex-col items-center gap-2">
-            <div className="relative h-36 w-26 sm:h-40 sm:w-28">
+          <div className="flex flex-col items-center gap-1.5">
+            <div
+              className={
+                isCompactLandscape
+                  ? "relative h-28 w-20"
+                  : "relative h-36 w-[104px] sm:h-40 sm:w-28"
+              }
+            >
               {recentDiscards.length === 0 ? (
                 <div className="flex h-full w-full items-center justify-center rounded-xl border-2 border-dashed border-[#C49A52]/40 bg-black/25 text-[10px] font-bold text-neutral-400">
                   DISCARD
@@ -279,10 +192,10 @@ export function TableFallback2D({
               ) : (
                 recentDiscards.map((card, idx) => {
                   const isTop = idx === recentDiscards.length - 1;
-                  const rot = isTop ? 0 : idx === 0 ? -7 : 5;
+                  const rot = isTop ? 0 : idx === 0 ? -6 : 5;
                   return (
                     <div
-                      key={card.id}
+                      key={`${card.id}-${idx}`}
                       role="img"
                       aria-label={card.id}
                       className="absolute inset-0 rounded-xl border-2 bg-cover bg-center shadow-2xl"
@@ -299,7 +212,7 @@ export function TableFallback2D({
                 })
               )}
             </div>
-            <span className="rounded-md bg-black/45 px-2 py-0.5 font-mono text-[10px] font-bold text-neutral-200">
+            <span className="font-mono text-[10px] font-bold tracking-wider text-neutral-200 drop-shadow">
               {topDiscard
                 ? isJokerCard(topDiscard)
                   ? `${topDiscard.jokerColor} JOKER`

@@ -12,17 +12,17 @@ import {
 export type KadiCardSize = "xs" | "sm" | "md" | "lg";
 
 export const CARD_WIDTH_PX: Readonly<Record<KadiCardSize, number>> = {
-  xs: 58,
-  sm: 78,
-  md: 104,
-  lg: 138
+  xs: 56,
+  sm: 74,
+  md: 100,
+  lg: 134
 };
 
 const SIZE_CLASSES: Readonly<Record<KadiCardSize, string>> = {
-  xs: "w-[58px] aspect-[63/88]",
-  sm: "w-[78px] aspect-[63/88]",
-  md: "w-[104px] aspect-[63/88]",
-  lg: "w-[138px] aspect-[63/88]"
+  xs: "w-[56px] aspect-[63/88]",
+  sm: "w-[74px] aspect-[63/88]",
+  md: "w-[100px] aspect-[63/88]",
+  lg: "w-[134px] aspect-[63/88]"
 };
 
 export interface KadiCardProps {
@@ -30,6 +30,8 @@ export interface KadiCardProps {
   readonly size?: KadiCardSize;
   readonly faceDown?: boolean;
   readonly selectionOrder?: number | null;
+  /** True when the card is already visually separated inside the left To-Play stack. */
+  readonly staged?: boolean;
   readonly playable?: boolean;
   readonly disabled?: boolean;
   readonly reducedMotion?: boolean;
@@ -47,6 +49,7 @@ export function KadiCard({
   size = "md",
   faceDown = false,
   selectionOrder = null,
+  staged = false,
   playable = true,
   disabled = false,
   reducedMotion = false,
@@ -63,6 +66,9 @@ export function KadiCard({
   const showRoleTag = size === "md" || size === "lg";
   const label = faceDown ? "Face-down Kadi card" : getCardAccessibleLabel(card);
 
+  const restY = effectiveReducedMotion ? 0 : isSelected ? (staged ? -4 : -14) : 0;
+  const hoverY = isSelected ? (staged ? -8 : -18) : -8;
+
   return (
     <motion.button
       type="button"
@@ -72,16 +78,16 @@ export function KadiCard({
       onClick={onClick}
       initial={false}
       animate={{
-        y: effectiveReducedMotion ? 0 : isSelected ? -18 : 0,
+        y: restY,
         rotate: effectiveReducedMotion ? 0 : rotationDeg,
-        scale: effectiveReducedMotion ? 1 : isSelected ? 1.05 : 1
+        scale: effectiveReducedMotion ? 1 : isSelected ? (staged ? 1.02 : 1.04) : 1
       }}
       whileHover={
         disabled || effectiveReducedMotion
           ? undefined
           : {
-              y: isSelected ? -22 : -10,
-              scale: isSelected ? 1.07 : 1.04
+              y: hoverY,
+              scale: isSelected ? 1.04 : 1.03
             }
       }
       whileTap={disabled || effectiveReducedMotion ? undefined : { scale: 0.97 }}
@@ -92,8 +98,8 @@ export function KadiCard({
       }
       style={{
         boxShadow: isSelected
-          ? `0 14px 28px -6px ${theme.glowRgba}, 0 0 0 2.5px #E6C987`
-          : "0 10px 22px -8px rgba(0, 0, 0, 0.75)"
+          ? `0 12px 24px -6px ${theme.glowRgba}, 0 0 0 2px #E6C987`
+          : "0 10px 20px -8px rgba(0, 0, 0, 0.78)"
       }}
       className={[
         "group relative shrink-0 overflow-visible rounded-[10%] select-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-300",
@@ -103,7 +109,6 @@ export function KadiCard({
         className
       ].join(" ")}
     >
-      {/* Decorative Artwork Surface (accessibility handled by outer button) */}
       <div
         aria-hidden="true"
         className="relative h-full w-full overflow-hidden rounded-[10%]"
@@ -114,7 +119,6 @@ export function KadiCard({
           <CardFaceSvg card={card} showRoleTag={showRoleTag} decorative />
         )}
 
-        {/* Holographic Sheen on Hover (disabled under reduced motion) */}
         {!faceDown && meta.isPower && !effectiveReducedMotion && (
           <div
             className="pointer-events-none absolute inset-0 opacity-0 transition-opacity duration-300 group-hover:opacity-100"
@@ -126,14 +130,14 @@ export function KadiCard({
         )}
       </div>
 
-      {/* Play-Order Selection Badge (static when reduced motion is active) */}
+      {/* Play-Order Badge seated neatly inside top-right corner so it never clips */}
       {isSelected && (
         <motion.span
           aria-hidden="true"
           initial={effectiveReducedMotion ? false : { scale: 0.4, opacity: 0 }}
           animate={{ scale: 1, opacity: 1 }}
           transition={effectiveReducedMotion ? { duration: 0 } : { duration: 0.16 }}
-          className="pointer-events-none absolute -top-2.5 -right-2.5 z-20 flex h-6 w-6 items-center justify-center rounded-full border border-amber-100 bg-gradient-to-br from-amber-300 to-amber-500 text-xs font-black text-neutral-950 shadow-lg"
+          className="pointer-events-none absolute -top-1.5 -right-1.5 z-20 flex h-5 w-5 items-center justify-center rounded-full border border-amber-100 bg-gradient-to-br from-amber-300 to-amber-500 text-[10px] font-black text-neutral-950 shadow-lg"
         >
           {selectionOrder}
         </motion.span>

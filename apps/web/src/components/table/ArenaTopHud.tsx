@@ -1,447 +1,325 @@
 "use client";
 
-import {
-  type Card,
-  type PublicGameView,
-  type PublicPlayerView,
-  isJokerCard
+import type {
+  Card,
+  PublicGameView,
+  PublicPlayerView
 } from "@kadi/game-engine";
-import {
-  BookOpen,
-  Box,
-  Layers,
-  Lock,
-  LogOut,
-  Maximize2,
-  Minimize2,
-  RotateCcw,
-  Settings,
-  SlidersHorizontal,
-  Smartphone,
-  Volume2,
-  VolumeX,
-  ZoomIn,
-  ZoomOut
-} from "lucide-react";
-import { SUIT_THEMES, getSpecialCardMeta } from "@/components/cards/card-tokens";
+import type { TurnDeadline } from "@kadi/shared";
+import type { ReactNode } from "react";
 import {
   CHARACTER_SKINS,
   type CharacterSkinId
 } from "@/components/characters/character-skins";
-import { DEFAULT_FOV } from "@/hooks/useArenaPreferences";
+import {
+  KadiChatIcon,
+  KadiExitIcon,
+  KadiFullscreenEnterIcon,
+  KadiFullscreenExitIcon,
+  KadiGearIcon,
+  KadiRotateIcon
+} from "@/components/icons/KadiIcons";
+import { TurnTimerFuse } from "@/components/multiplayer/TurnTimerFuse";
 import { useArenaViewport } from "@/hooks/useArenaViewport";
 
+const SQUAD_NUMBER_COLORS = [
+  "#F5C451", // 1 - Gold (Local)
+  "#38BDF8", // 2 - Cyan
+  "#34D399", // 3 - Emerald
+  "#C084FC", // 4 - Violet
+  "#FB7185", // 5 - Coral
+  "#FBBF24"  // 6 - Amber
+] as const;
+
 export interface ArenaTopHudProps {
-  readonly modeLabel: string;
+  readonly players: readonly PublicPlayerView[];
+  readonly localPlayerId: string;
   readonly publicView: PublicGameView;
   readonly topDiscard: Card;
-  readonly opponents: readonly PublicPlayerView[];
   readonly playerSkins: Readonly<Record<string, CharacterSkinId>>;
   readonly visualActivePlayerId: string;
   readonly isIntroPlaying: boolean;
-  readonly accentColor: string;
-  readonly use3DRenderer: boolean;
-  readonly webglAvailable?: boolean;
-  readonly targetFov: number;
-  readonly muted: boolean;
   readonly settingsOpen?: boolean;
   readonly isFullscreen?: boolean;
   readonly canFullscreen?: boolean;
-  readonly onZoomIn: () => void;
-  readonly onResetFov: () => void;
-  readonly onZoomOut: () => void;
-  readonly onOpenRules: () => void;
-  readonly onToggleMute: () => void;
-  readonly onToggleRenderer?: () => void;
+  readonly showActivityFeed?: boolean;
+  readonly turnDeadline?: TurnDeadline | null;
+  readonly serverClockOffsetMs?: number;
+  readonly isLocalTurn?: boolean;
+  readonly perfMonitorSlot?: ReactNode;
+  readonly onToggleActivityFeed?: () => void;
   readonly onToggleOrientation?: () => void;
   readonly onToggleFullscreen?: () => void;
-  readonly onOpenSetup?: () => void;
-  readonly onRematch?: () => void;
   readonly onToggleSettings: () => void;
   readonly onLeaveRoom?: () => void;
 }
 
+/**
+ * Minimalist Arena Top HUD:
+ * - Top-Left: CoD Mobile–inspired all-player squad stack (active turn lights up).
+ * - Top-Right: Minimal stopwatch (online) + grouped custom Kadi icon controls,
+ *   with the optional 3D performance strip tucked cleanly right underneath them.
+ */
 export function ArenaTopHud({
-  modeLabel,
+  players,
+  localPlayerId,
   publicView,
-  topDiscard,
-  opponents,
   playerSkins,
   visualActivePlayerId,
   isIntroPlaying,
-  accentColor,
-  use3DRenderer,
-  webglAvailable = true,
-  targetFov,
-  muted,
   settingsOpen = false,
   isFullscreen = false,
   canFullscreen = false,
-  onZoomIn,
-  onResetFov,
-  onZoomOut,
-  onOpenRules,
-  onToggleMute,
-  onToggleRenderer,
+  showActivityFeed = true,
+  turnDeadline = null,
+  serverClockOffsetMs = 0,
+  isLocalTurn = false,
+  perfMonitorSlot,
+  onToggleActivityFeed,
   onToggleOrientation,
   onToggleFullscreen,
-  onOpenSetup,
-  onRematch,
   onToggleSettings,
   onLeaveRoom
 }: ArenaTopHudProps) {
   const { isCompactLandscape, isMobile, isPortrait } = useArenaViewport();
 
-  const activeSuitDisplay = publicView.activeCardRequest?.suit ?? publicView.activeSuit;
-  const suitTheme = SUIT_THEMES[activeSuitDisplay];
-  const pendingBombCount = publicView.pendingBomb?.drawCount ?? 0;
-  const topMeta = getSpecialCardMeta(topDiscard);
-
   const iconBtnClass = isCompactLandscape
-    ? "flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-white/15 bg-[#12151B]/85 text-neutral-200 backdrop-blur-md transition hover:border-[#C49A52]/60"
-    : "flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-white/15 bg-[#12151B]/85 text-neutral-200 backdrop-blur-md transition hover:border-[#C49A52]/60 md:h-9 md:w-9";
+    ? "flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-white/12 bg-[#0B0E14]/72 text-[#E8E0D1] backdrop-blur-sm transition hover:border-[#E6C987]/65 hover:text-[#E6C987]"
+    : "flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-white/12 bg-[#0B0E14]/72 text-[#E8E0D1] backdrop-blur-sm transition hover:border-[#E6C987]/65 hover:text-[#E6C987] md:h-9 md:w-9";
 
-  const iconSize = "h-3.5 w-3.5 md:h-4 md:w-4";
-
-  const statusPill = (
-    <div
-      className={[
-        "pointer-events-auto flex min-w-0 items-center gap-2 rounded-2xl border bg-[#12151B]/88 shadow-xl backdrop-blur-md",
-        isCompactLandscape ? "px-2.5 py-1" : "px-2.5 py-1.5 md:gap-2.5 md:px-3.5 md:py-2"
-      ].join(" ")}
-      style={{ borderColor: `${accentColor}55` }}
-    >
-      <div
-        className={[
-          "flex shrink-0 items-center justify-center rounded-xl font-black",
-          isCompactLandscape ? "h-6 w-6 text-sm" : "h-7 w-7 text-base md:h-8 md:w-8 md:text-lg"
-        ].join(" ")}
-        style={{ backgroundColor: `${accentColor}26`, color: accentColor }}
-      >
-        {publicView.activeCardRequest !== null ? (
-          <Lock className="h-3.5 w-3.5 md:h-4 md:w-4" />
-        ) : publicView.openColor !== null ? (
-          "★"
-        ) : isJokerCard(topDiscard) ? (
-          "★"
-        ) : (
-          suitTheme.symbol
-        )}
-      </div>
-
-      <div className="min-w-0 leading-tight">
-        <p className="truncate text-[8px] font-bold tracking-[0.14em] text-[#E6C987] md:text-[9px] md:tracking-[0.18em]">
-          <span className="hidden sm:inline">{modeLabel.toUpperCase()} · </span>
-          DECK {publicView.drawPileCount}
-          {publicView.deckCycle > 1 ? ` · C${publicView.deckCycle}` : ""} ·{" "}
-          {publicView.direction === 1 ? "↻ CW" : "↺ CCW"}
-        </p>
-        <p className="truncate text-[11px] font-black text-white md:text-xs">
-          {publicView.activeCardRequest !== null ? (
-            <>
-              LOCK {publicView.activeCardRequest.rank}
-              {suitTheme.symbol}
-            </>
-          ) : publicView.openColor !== null ? (
-            <>OPEN {publicView.openColor}</>
-          ) : isJokerCard(topDiscard) ? (
-            `${topDiscard.jokerColor} JOKER`
-          ) : (
-            <>
-              {topDiscard.rank} of {suitTheme.label}
-            </>
-          )}
-          <span
-            className="ml-1.5 font-mono text-[9px] md:text-[10px]"
-            style={{ color: accentColor }}
-          >
-            {pendingBombCount > 0
-              ? `BOMB +${pendingBombCount}`
-              : publicView.activeCardRequest !== null
-                ? "COUNTER"
-                : topMeta.roleTag}
-          </span>
-        </p>
-      </div>
-    </div>
-  );
-
-  const controlsCluster = (
-    <div className="pointer-events-auto flex shrink-0 items-center gap-1 md:gap-1.5">
-      {use3DRenderer && (
-        <div className="hidden items-center overflow-hidden rounded-xl border border-white/15 bg-[#12151B]/85 backdrop-blur-md lg:flex">
-          <button
-            type="button"
-            aria-label="Zoom in (narrow FOV)"
-            title="Zoom in (two-finger pinch or scroll)"
-            onClick={onZoomIn}
-            className="flex h-9 w-8 items-center justify-center text-neutral-200 hover:bg-white/10"
-          >
-            <ZoomIn className="h-3.5 w-3.5 text-[#E6C987]" />
-          </button>
-          <button
-            type="button"
-            aria-label="Reset field of view"
-            title={`Reset FOV to ${DEFAULT_FOV}°`}
-            onClick={onResetFov}
-            className="h-9 px-1.5 font-mono text-[10px] font-bold text-neutral-300 hover:bg-white/10 hover:text-white"
-          >
-            {Math.round(targetFov)}°
-          </button>
-          <button
-            type="button"
-            aria-label="Zoom out (widen FOV)"
-            title="Zoom out (two-finger pinch or scroll)"
-            onClick={onZoomOut}
-            className="flex h-9 w-8 items-center justify-center text-neutral-200 hover:bg-white/10"
-          >
-            <ZoomOut className="h-3.5 w-3.5 text-[#E6C987]" />
-          </button>
-        </div>
-      )}
-
-      {/* 1. Table Rules */}
-      <button
-        type="button"
-        title="Table Rules & Shortcuts (?)"
-        aria-label="Open dynamic rules guide"
-        onClick={onOpenRules}
-        className={[
-          iconBtnClass,
-          "border-[#C49A52]/40 text-[#E6C987] hover:border-[#E6C987]"
-        ].join(" ")}
-      >
-        <BookOpen className={iconSize} />
-      </button>
-
-      {/* 2. Audio Mute */}
-      <button
-        type="button"
-        title={muted ? "Unmute sound" : "Mute sound"}
-        aria-label={muted ? "Unmute sound" : "Mute sound"}
-        onClick={onToggleMute}
-        className={iconBtnClass}
-      >
-        {muted ? (
-          <VolumeX className={`${iconSize} text-neutral-400`} />
-        ) : (
-          <Volume2 className={`${iconSize} text-[#E6C987]`} />
-        )}
-      </button>
-
-      {/* 3. Quick 3D <-> 2D Renderer Toggle */}
-      {onToggleRenderer && webglAvailable && (
-        <button
-          type="button"
-          title={use3DRenderer ? "Switch to 2D Table" : "Switch to 3D Arena"}
-          aria-label={use3DRenderer ? "Switch to 2D Table" : "Switch to 3D Arena"}
-          onClick={onToggleRenderer}
-          className={[
-            iconBtnClass,
-            "border-sky-400/35 text-sky-300 hover:border-sky-400"
-          ].join(" ")}
-        >
-          {use3DRenderer ? (
-            <Layers className={iconSize} />
-          ) : (
-            <Box className={iconSize} />
-          )}
-        </button>
-      )}
-
-      {/* 4. Mobile 1-Tap Orientation Switcher (Portrait <-> Landscape) */}
-      {isMobile && onToggleOrientation && (
-        <button
-          type="button"
-          title={
-            isPortrait
-              ? "Switch to Widescreen Landscape"
-              : "Switch to Portrait View"
-          }
-          aria-label={
-            isPortrait
-              ? "Switch to Widescreen Landscape"
-              : "Switch to Portrait View"
-          }
-          onClick={onToggleOrientation}
-          className={[
-            iconBtnClass,
-            "border-emerald-400/40 bg-emerald-950/45 text-emerald-300 hover:border-emerald-400"
-          ].join(" ")}
-        >
-          <Smartphone
-            className={`${iconSize} transition-transform duration-300 ${
-              isPortrait ? "-rotate-90" : "rotate-0"
-            }`}
-          />
-        </button>
-      )}
-
-      {/* 5. Fullscreen Toggle */}
-      {canFullscreen && onToggleFullscreen && (
-        <button
-          type="button"
-          title={isFullscreen ? "Exit Fullscreen" : "Enter Fullscreen"}
-          aria-label={isFullscreen ? "Exit Fullscreen" : "Enter Fullscreen"}
-          onClick={onToggleFullscreen}
-          className={iconBtnClass}
-        >
-          {isFullscreen ? (
-            <Minimize2 className={`${iconSize} text-[#E6C987]`} />
-          ) : (
-            <Maximize2 className={`${iconSize} text-[#E6C987]`} />
-          )}
-        </button>
-      )}
-
-      {/* 6. Solo Table Setup */}
-      {onOpenSetup && (
-        <button
-          type="button"
-          title="Table Setup & House Rules"
-          aria-label="Open pre-match table setup"
-          onClick={onOpenSetup}
-          className={iconBtnClass}
-        >
-          <SlidersHorizontal className={`${iconSize} text-[#E6C987]`} />
-        </button>
-      )}
-
-      {/* 7. Rematch */}
-      {onRematch && (
-        <button
-          type="button"
-          title="Deal Rematch"
-          aria-label="Deal rematch"
-          onClick={onRematch}
-          className={iconBtnClass}
-        >
-          <RotateCcw className={`${iconSize} text-[#E6C987]`} />
-        </button>
-      )}
-
-      {/* 8. Settings Gear */}
-      <button
-        type="button"
-        title="Arena Settings (Graphics, Camera, Hologram, Orientation & Skin)"
-        aria-label="Open arena settings"
-        aria-expanded={settingsOpen}
-        onClick={onToggleSettings}
-        className={[
-          iconBtnClass,
-          settingsOpen
-            ? "border-[#E6C987] bg-[#C49A52]/25 text-[#E6C987] ring-1 ring-[#E6C987]/50"
-            : "text-[#E6C987]"
-        ].join(" ")}
-      >
-        <Settings
-          className={`${iconSize} transition-transform duration-300 ${
-            settingsOpen ? "rotate-90" : ""
-          }`}
-        />
-      </button>
-
-      {/* 9. Exit / Leave Table */}
-      {onLeaveRoom && (
-        <button
-          type="button"
-          title="Exit / Leave Table"
-          aria-label="Exit or leave table"
-          onClick={onLeaveRoom}
-          className={[
-            iconBtnClass,
-            "border-rose-500/45 bg-rose-950/55 text-rose-300 hover:border-rose-400 hover:bg-rose-900/70 hover:text-rose-100"
-          ].join(" ")}
-        >
-          <LogOut className={iconSize} />
-        </button>
-      )}
-    </div>
-  );
-
-  const opponentStrip = use3DRenderer ? (
-    <div
-      data-allow-scroll="true"
-      className="pointer-events-auto flex w-full items-center justify-start gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden md:w-auto md:flex-wrap md:justify-center md:overflow-visible"
-    >
-      {opponents.map((opp) => {
-        const isTurn =
-          visualActivePlayerId === opp.id && publicView.phase !== "ROUND_OVER";
-        const skin = CHARACTER_SKINS[playerSkins[opp.id] ?? "nairobi_gold"];
-
-        return (
-          <div
-            key={opp.id}
-            className={[
-              "flex shrink-0 items-center gap-1.5 rounded-xl border shadow-lg backdrop-blur-md transition md:gap-2 md:rounded-2xl",
-              isCompactLandscape ? "px-2 py-0.5" : "px-2 py-1 md:px-2.5 md:py-1.5",
-              !opp.isConnected ? "opacity-60" : "",
-              isTurn
-                ? "border-emerald-400/80 bg-[#123B32]/88 ring-1 ring-emerald-400/40 md:ring-2"
-                : "border-white/15 bg-[#12151B]/82"
-            ].join(" ")}
-          >
-            <span
-              className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full border text-[10px] font-black md:h-6 md:w-6 md:text-[11px]"
-              style={{
-                backgroundColor: skin.swatchPrimary,
-                borderColor: skin.swatchAccent,
-                color: skin.swatchAccent
-              }}
-            >
-              {skin.badgeGlyph}
-            </span>
-            <div className="flex items-center gap-1.5 leading-tight md:block">
-              <div className="flex items-center gap-1">
-                <span className="max-w-[78px] truncate text-[11px] font-bold text-white md:max-w-none">
-                  {opp.nickname}
-                </span>
-                {opp.hasDeclaredKadi && (
-                  <span className="rounded bg-amber-400 px-1 py-0.5 text-[8px] font-black text-neutral-950">
-                    KADI!
-                  </span>
-                )}
-                {opp.isCardless && (
-                  <span className="rounded bg-rose-500 px-1 py-0.5 text-[8px] font-black text-white">
-                    0
-                  </span>
-                )}
-              </div>
-              <span className="text-[10px] font-medium text-neutral-300">
-                <span className="md:hidden">· {opp.cardCount}</span>
-                <span className="hidden md:inline">
-                  {opp.cardCount} {opp.cardCount === 1 ? "card" : "cards"}
-                  {!opp.isConnected ? " · offline" : isTurn && !isIntroPlaying ? " · …" : ""}
-                </span>
-              </span>
-            </div>
-          </div>
-        );
-      })}
-    </div>
-  ) : null;
-
-  if (isCompactLandscape) {
-    return (
-      <header className="pointer-events-none relative z-20 flex w-full items-center justify-between gap-2 pt-[max(0.375rem,env(safe-area-inset-top))] pr-[max(0.625rem,env(safe-area-inset-right))] pb-1 pl-[max(0.625rem,env(safe-area-inset-left))]">
-        {statusPill}
-        <div className="min-w-0 flex-1">{opponentStrip}</div>
-        {controlsCluster}
-      </header>
-    );
-  }
+  const iconSize = "h-4 w-4";
 
   return (
-    <header className="pointer-events-none relative z-20 flex w-full flex-col gap-1.5 pt-[max(0.5rem,env(safe-area-inset-top))] pr-[max(0.625rem,env(safe-area-inset-right))] pb-1 pl-[max(0.625rem,env(safe-area-inset-left))] md:flex-row md:items-start md:justify-between md:gap-2 md:p-4">
-      <div className="flex w-full items-center justify-between gap-2 md:contents">
-        {statusPill}
-        <div className="hidden md:flex md:items-center md:justify-center">
-          {opponentStrip}
+    <header
+      className={[
+        "pointer-events-none relative z-20 flex w-full items-start justify-between gap-2",
+        "pt-[max(0.4rem,env(safe-area-inset-top))] pr-[max(0.5rem,env(safe-area-inset-right))] pl-[max(0.5rem,env(safe-area-inset-left))]",
+        isCompactLandscape ? "pb-0" : "md:px-4 md:pt-3"
+      ].join(" ")}
+    >
+      {/* TOP-LEFT: CoD Mobile–Style Squad Roster (Displays ALL Players) */}
+      <div className="pointer-events-none flex flex-col gap-1">
+        {players.map((p, idx) => {
+          const isTurn =
+            !isIntroPlaying &&
+            publicView.phase !== "ROUND_OVER" &&
+            visualActivePlayerId === p.id;
+          const isLocal = p.id === localPlayerId;
+          const badgeColor =
+            SQUAD_NUMBER_COLORS[idx % SQUAD_NUMBER_COLORS.length]!;
+          const skin = CHARACTER_SKINS[playerSkins[p.id] ?? "nairobi_gold"];
+          const cardBarPct = Math.max(
+            p.cardCount > 0 ? 12 : 0,
+            Math.min(100, (p.cardCount / 10) * 100)
+          );
+
+          return (
+            <div
+              key={p.id}
+              className={[
+                "flex items-center gap-1.5 transition-all duration-200",
+                !p.isConnected ? "opacity-50" : isTurn ? "opacity-100" : "opacity-80"
+              ].join(" ")}
+            >
+              <span
+                className="flex h-5 w-5 shrink-0 items-center justify-center rounded-sm border text-[10px] font-black shadow"
+                style={{
+                  backgroundColor: skin.swatchPrimary,
+                  borderColor: isTurn ? badgeColor : `${skin.swatchAccent}66`,
+                  color: skin.swatchAccent,
+                  boxShadow: isTurn ? `0 0 10px ${badgeColor}66` : undefined
+                }}
+              >
+                {skin.badgeGlyph}
+              </span>
+
+              <div className="flex flex-col">
+                <div
+                  className={[
+                    "flex items-center gap-1.5 pr-2 transition-colors",
+                    isCompactLandscape
+                      ? "h-[18px] min-w-[116px]"
+                      : "h-[20px] min-w-[132px] sm:min-w-[152px]"
+                  ].join(" ")}
+                  style={{
+                    background: isTurn
+                      ? `linear-gradient(90deg, ${badgeColor}38 0%, rgba(11,14,20,0.82) 72%, rgba(11,14,20,0.4) 100%)`
+                      : "linear-gradient(90deg, rgba(11,14,20,0.78) 0%, rgba(11,14,20,0.45) 100%)",
+                    borderLeft: `2px solid ${isTurn ? badgeColor : "rgba(255,255,255,0.16)"}`
+                  }}
+                >
+                  <span
+                    className="flex h-full w-4 shrink-0 items-center justify-center font-mono text-[10px] font-black text-neutral-950"
+                    style={{ backgroundColor: badgeColor }}
+                  >
+                    {idx + 1}
+                  </span>
+
+                  <span
+                    className={[
+                      "max-w-[74px] truncate text-[10px] font-bold tracking-tight drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)] sm:max-w-[96px] sm:text-[11px]",
+                      isTurn
+                        ? "text-white"
+                        : isLocal
+                          ? "text-[#F5E4BE]"
+                          : "text-neutral-300"
+                    ].join(" ")}
+                  >
+                    {p.nickname}
+                  </span>
+
+                  <div className="ml-auto flex items-center gap-1 font-mono text-[10px] font-black">
+                    {p.hasDeclaredKadi && (
+                      <span className="bg-amber-400 px-1 text-[8px] text-neutral-950">
+                        KADI
+                      </span>
+                    )}
+                    {p.isCardless && (
+                      <span className="bg-rose-500 px-1 text-[8px] text-white">
+                        0
+                      </span>
+                    )}
+                    {!p.isConnected && (
+                      <span className="text-[8px] text-amber-300">OFF</span>
+                    )}
+                    <span className={isTurn ? "text-white" : "text-neutral-400"}>
+                      {p.cardCount}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="h-[2.5px] w-full overflow-hidden bg-black/55">
+                  <div
+                    className="h-full transition-all duration-300"
+                    style={{
+                      width: isTurn ? "100%" : `${cardBarPct}%`,
+                      backgroundColor: isTurn
+                        ? badgeColor
+                        : p.hasDeclaredKadi
+                          ? "#F5C451"
+                          : "rgba(232,224,209,0.28)",
+                      boxShadow: isTurn ? `0 0 8px ${badgeColor}` : undefined
+                    }}
+                  />
+                </div>
+              </div>
+            </div>
+          );
+        })}
+
+        <div className="pl-0.5 font-mono text-[9px] font-bold tracking-[0.14em] text-neutral-400 drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)]">
+          DECK {publicView.drawPileCount}
+          {publicView.deckCycle > 1 ? ` · C${publicView.deckCycle}` : ""} ·{" "}
+          {publicView.direction === 1 ? "CW ↻" : "CCW ↺"}
         </div>
-        {controlsCluster}
       </div>
 
-      {opponentStrip && <div className="w-full md:hidden">{opponentStrip}</div>}
+      {/* TOP-RIGHT: Icon Row + Docked Perf Monitor Directly Underneath */}
+      <div className="pointer-events-none flex shrink-0 flex-col items-end gap-1.5">
+        <div className="pointer-events-auto flex items-center gap-1 md:gap-1.5">
+          {turnDeadline !== null && (
+            <TurnTimerFuse
+              deadline={turnDeadline}
+              serverClockOffsetMs={serverClockOffsetMs}
+              isLocalTurn={isLocalTurn}
+              compact={isCompactLandscape}
+            />
+          )}
+
+          {onToggleActivityFeed && (
+            <button
+              type="button"
+              title={showActivityFeed ? "Hide Activity Feed" : "Show Activity Feed"}
+              aria-label={showActivityFeed ? "Hide Activity Feed" : "Show Activity Feed"}
+              aria-pressed={showActivityFeed}
+              onClick={onToggleActivityFeed}
+              className={[
+                iconBtnClass,
+                showActivityFeed
+                  ? "border-[#E6C987]/50 text-[#E6C987]"
+                  : "text-neutral-400"
+              ].join(" ")}
+            >
+              <KadiChatIcon className={iconSize} />
+            </button>
+          )}
+
+          {isMobile && onToggleOrientation && (
+            <button
+              type="button"
+              title={isPortrait ? "Switch to Landscape" : "Switch to Portrait"}
+              aria-label={isPortrait ? "Switch to Landscape" : "Switch to Portrait"}
+              onClick={onToggleOrientation}
+              className={[
+                iconBtnClass,
+                "border-emerald-400/35 text-emerald-300 hover:border-emerald-400"
+              ].join(" ")}
+            >
+              <KadiRotateIcon
+                className={`${iconSize} transition-transform duration-300 ${
+                  isPortrait ? "-rotate-90" : "rotate-0"
+                }`}
+              />
+            </button>
+          )}
+
+          {canFullscreen && onToggleFullscreen && (
+            <button
+              type="button"
+              title={isFullscreen ? "Exit Fullscreen" : "Enter Fullscreen"}
+              aria-label={isFullscreen ? "Exit Fullscreen" : "Enter Fullscreen"}
+              onClick={onToggleFullscreen}
+              className={iconBtnClass}
+            >
+              {isFullscreen ? (
+                <KadiFullscreenExitIcon className={`${iconSize} text-[#E6C987]`} />
+              ) : (
+                <KadiFullscreenEnterIcon className={`${iconSize} text-[#E6C987]`} />
+              )}
+            </button>
+          )}
+
+          <button
+            type="button"
+            title="Settings, Rules, Sound & Table Controls"
+            aria-label="Open arena settings"
+            aria-expanded={settingsOpen}
+            onClick={onToggleSettings}
+            className={[
+              iconBtnClass,
+              settingsOpen
+                ? "border-[#E6C987] bg-[#C49A52]/25 text-[#E6C987]"
+                : "text-[#E6C987]"
+            ].join(" ")}
+          >
+            <KadiGearIcon
+              className={`${iconSize} transition-transform duration-300 ${
+                settingsOpen ? "rotate-90" : ""
+              }`}
+            />
+          </button>
+
+          {onLeaveRoom && (
+            <button
+              type="button"
+              title="Exit / Leave Table"
+              aria-label="Exit or leave table"
+              onClick={onLeaveRoom}
+              className={[
+                iconBtnClass,
+                "border-rose-500/40 bg-rose-950/50 text-rose-300 hover:border-rose-400 hover:text-rose-100"
+              ].join(" ")}
+            >
+              <KadiExitIcon className={iconSize} />
+            </button>
+          )}
+        </div>
+
+        {/* Docked Performance Monitor — sits flush right below the icon row */}
+        {perfMonitorSlot && (
+          <div className="pointer-events-auto">{perfMonitorSlot}</div>
+        )}
+      </div>
     </header>
   );
 }
