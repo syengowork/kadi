@@ -63,6 +63,8 @@ import {
 } from "@/lib/card-texture-cache";
 import { HAND_SORT_ORDER, sortPlayerHand } from "@/lib/hand-sort";
 import { computeLocalBotAction } from "@/lib/local-bot";
+import { ArenaSetupBackdrop } from "./arena/components/ArenaSetupBackdrop";
+import { usePageVisibility } from "./arena/hooks/usePageVisibility";
 import { ArenaBottomConsole } from "./ArenaBottomConsole";
 import {
   ArenaSettingsDrawer,
@@ -126,6 +128,7 @@ function createArenaRound(params: {
 export function KadiArena() {
   const { prefs, updatePrefs } = useArenaPreferences();
   const viewport = useArenaViewport();
+  const isPageVisible = usePageVisibility();
 
   // Renderer resilience & telemetry
   const [webglAvailable] = useState<boolean>(() => detectWebGLSupport());
@@ -179,7 +182,9 @@ export function KadiArena() {
   const roundStartedAtRef = useRef<number>(0);
   const presentationBusyUntilRef = useRef<number>(0);
   const lastDrawTapRef = useRef<number>(0);
+  const resumeGuardUntilRef = useRef<number>(0);
 
+  const hasActiveMatch = gameState !== null;
   const use3DRenderer = webglAvailable && prefs.renderMode === "3D";
 
   const handleOrientationNotice = useCallback((title: string, subtitle: string) => {
@@ -199,23 +204,36 @@ export function KadiArena() {
     onNotice: handleOrientationNotice
   });
 
-  const handleToggleFullscreen = useCallback(() => {
-    if (orientation.fullscreenMode === "ios-guide") {
-      setShowSettings(false);
-    }
-    void orientation.toggleFullscreen();
+  const handleOpenInstallGuide = useCallback(() => {
+    setShowSettings(false);
+    orientation.openIosFullscreenGuide();
   }, [orientation]);
 
+  // Prevent accidental card play/draw on the first tap right after returning from another app
   useEffect(() => {
-    warmCardHttpCache();
+    const handleVisibility = () => {
+      if (document.visibilityState === "visible") {
+        resumeGuardUntilRef.current = performance.now() + 350;
+      }
+    };
+    document.addEventListener("visibilitychange", handleVisibility);
+
     const timers = reactionTimersRef.current;
     return () => {
+      document.removeEventListener("visibilitychange", handleVisibility);
       for (const id of timers) {
         window.clearTimeout(id);
       }
       timers.clear();
     };
   }, []);
+
+  // Defer HTTP card deck warming until the player actually deals a match
+  useEffect(() => {
+    if (hasActiveMatch) {
+      warmCardHttpCache();
+    }
+  }, [hasActiveMatch]);
 
   const handleIntroComplete = useCallback(() => {
     roundStartedAtRef.current = performance.now();
@@ -243,7 +261,13 @@ export function KadiArena() {
 
   useArenaFovGestures({
     containerRef: arenaRootRef,
-    enabled: use3DRenderer,
+    enabled:
+      use3DRenderer &&
+      hasActiveMatch &&
+      introPhase === "ACTIVE" &&
+      !showSettings &&
+      !showRulesModal &&
+      !orientation.showIosFullscreenGuide,
     currentFov: prefs.targetFov,
     onChangeFov: (nextFov) => updatePrefs({ targetFov: nextFov })
   });
@@ -297,17 +321,10 @@ export function KadiArena() {
     [gameState]
   );
 
-  const scenePlayers = useMemo(() => {
-    if (publicView !== null) return publicView.players;
-    return ARENA_ROSTER.slice(0, prefs.playerCount).map((p) => ({
-      id: p.id,
-      nickname: p.nickname,
-      cardCount: 0,
-      isConnected: true,
-      isCardless: false,
-      hasDeclaredKadi: false
-    }));
-  }, [publicView, prefs.playerCount]);
+  const scenePlayers = useMemo(
+    () => publicView?.players ?? [],
+    [publicView]
+  );
 
   const playerSkins = useMemo(
     () =>
@@ -554,8 +571,10 @@ export function KadiArena() {
     ]
   );
 
+  // Schedule local bot turns only while the page is visible so backgrounding pauses AI cleanly
   useEffect(() => {
     if (
+      !isPageVisible ||
       gameState === null ||
       introPhase !== "ACTIVE" ||
       gameState.phase === "ROUND_OVER" ||
@@ -581,7 +600,7 @@ export function KadiArena() {
 
     const timer = window.setTimeout(() => commitGameAction(botAction), delayMs);
     return () => window.clearTimeout(timer);
-  }, [introPhase, gameState, commitGameAction, use3DRenderer, webglLost]);
+  }, [isPageVisible, introPhase, gameState, commitGameAction, use3DRenderer, webglLost]);
 
   useEffect(() => {
     if (!callout) return;
@@ -639,6 +658,8 @@ export function KadiArena() {
 
       setGameState(freshGame);
       setShowSettings(false);
+      setShowLowFpsPrompt(false);
+      setInspectCamera(false);
       setSelectedCardIds([]);
       setDeclareKadiOnPlay(false);
       setErrorToast(null);
@@ -673,6 +694,10 @@ export function KadiArena() {
     matchTraceRef.current = null;
     setTraceMeta(null);
     setGameState(null);
+    setWebglLost(false);
+    setPerfStats(null);
+    setShowLowFpsPrompt(false);
+    setInspectCamera(false);
     setShowSettings(false);
     setActivityEntries([]);
     setFlyingCards([]);
@@ -696,6 +721,8 @@ export function KadiArena() {
   };
 
   const handlePlaySelected = useCallback(() => {
+    const now = performance.now();
+    if (now < resumeGuardUntilRef.current) return;
     if (
       gameState === null ||
       !isLocalTurn ||
@@ -725,8 +752,9 @@ export function KadiArena() {
   ]);
 
   const handleDraw = useCallback(() => {
-    if (gameState === null || !isLocalTurn || canLocalChooseSuit) return;
     const now = performance.now();
+    if (now < resumeGuardUntilRef.current) return;
+    if (gameState === null || !isLocalTurn || canLocalChooseSuit) return;
     if (now - lastDrawTapRef.current < 260) return;
     lastDrawTapRef.current = now;
     audioDirector.unlock();
@@ -939,58 +967,62 @@ export function KadiArena() {
   return (
     <div
       ref={arenaRootRef}
-      className="fixed inset-0 flex h-full w-full flex-col overflow-hidden bg-[#06080D] text-[#E8E0D1] select-none"
+      className="fixed inset-x-0 top-[var(--arena-top,0px)] flex h-[var(--arena-vh,100dvh)] w-full flex-col overflow-hidden bg-[#06080D] text-[#E8E0D1] select-none"
     >
-      {/* LAYER 1: 3D WebGL Arena or 2D Fallback Table */}
-      <ArenaStageLayer
-        use3DRenderer={use3DRenderer}
-        webglAvailable={webglAvailable}
-        webglLost={webglLost}
-        canvasMountKey={canvasMountKey}
-        highQuality={prefs.highQuality}
-        reducedMotion={prefs.reducedMotion}
-        targetFov={prefs.targetFov}
-        hologramMode={prefs.hologramMode}
-        inspectCamera={inspectCamera}
-        monitorEnabled={prefs.showPerfMonitor}
-        contextActionsRef={contextActionsRef}
-        shakeState={shakeState}
-        accentColor={accentColor}
-        players={scenePlayers}
-        playerSkins={playerSkins}
-        characterCues={cuesByPlayer}
-        localPlayerId={LOCAL_PLAYER_ID}
-        visualActivePlayerId={visualActivePlayerId}
-        winnerId={publicView?.winnerId ?? null}
-        phase={publicView?.phase ?? "PLAYING"}
-        discardCards={visibleTableDiscards}
-        drawPileCount={publicView?.drawPileCount ?? 54}
-        deckCycle={publicView?.deckCycle ?? 1}
-        activeSuit={publicView?.activeSuit ?? "SPADES"}
-        direction={publicView?.direction ?? 1}
-        pendingBomb={publicView?.pendingBomb ?? null}
-        activeCardRequest={publicView?.activeCardRequest ?? null}
-        openColor={publicView?.openColor ?? null}
-        choosingSuit={gameState?.phase === "CHOOSING_SUIT"}
-        hideOpponentHands={gameState === null || introPhase !== "ACTIVE"}
-        isLocalTurn={isLocalTurn}
-        canLocalSelectSuit={canLocalChooseSuit}
-        flyingCards={flyingCards}
-        shockwaves={shockwaves}
-        onDrawClick={isLocalTurn && !canLocalChooseSuit ? handleDraw : undefined}
-        onSelectSuit={handleSelect3DTotem}
-        onContextLost={handleWebGLContextLost}
-        onContextRestored={handleWebGLContextRestored}
-        onStatsUpdate={setPerfStats}
-        onAutoDowngradeQuality={handleLowFpsDetected}
-        onRetry3D={handleRetry3DEngine}
-        onRestore3D={handleRestoreOrRemount3D}
-        onSwitchTo2D={() => {
-          setWebglLost(false);
-          setShowLowFpsPrompt(false);
-          updatePrefs({ renderMode: "2D" });
-        }}
-      />
+      {/* LAYER 1: Static Nairobi Lounge during setup; 3D/2D arena mounts only once a match starts */}
+      {isSetupOpen ? (
+        <ArenaSetupBackdrop />
+      ) : (
+        <ArenaStageLayer
+          use3DRenderer={use3DRenderer}
+          webglAvailable={webglAvailable}
+          webglLost={webglLost}
+          canvasMountKey={canvasMountKey}
+          highQuality={prefs.highQuality}
+          reducedMotion={prefs.reducedMotion}
+          targetFov={prefs.targetFov}
+          hologramMode={prefs.hologramMode}
+          inspectCamera={inspectCamera}
+          monitorEnabled={prefs.showPerfMonitor}
+          contextActionsRef={contextActionsRef}
+          shakeState={shakeState}
+          accentColor={accentColor}
+          players={scenePlayers}
+          playerSkins={playerSkins}
+          characterCues={cuesByPlayer}
+          localPlayerId={LOCAL_PLAYER_ID}
+          visualActivePlayerId={visualActivePlayerId}
+          winnerId={publicView?.winnerId ?? null}
+          phase={publicView?.phase ?? "PLAYING"}
+          discardCards={visibleTableDiscards}
+          drawPileCount={publicView?.drawPileCount ?? 54}
+          deckCycle={publicView?.deckCycle ?? 1}
+          activeSuit={publicView?.activeSuit ?? "SPADES"}
+          direction={publicView?.direction ?? 1}
+          pendingBomb={publicView?.pendingBomb ?? null}
+          activeCardRequest={publicView?.activeCardRequest ?? null}
+          openColor={publicView?.openColor ?? null}
+          choosingSuit={gameState.phase === "CHOOSING_SUIT"}
+          hideOpponentHands={introPhase !== "ACTIVE"}
+          isLocalTurn={isLocalTurn}
+          canLocalSelectSuit={canLocalChooseSuit}
+          flyingCards={flyingCards}
+          shockwaves={shockwaves}
+          onDrawClick={isLocalTurn && !canLocalChooseSuit ? handleDraw : undefined}
+          onSelectSuit={handleSelect3DTotem}
+          onContextLost={handleWebGLContextLost}
+          onContextRestored={handleWebGLContextRestored}
+          onStatsUpdate={setPerfStats}
+          onAutoDowngradeQuality={handleLowFpsDetected}
+          onRetry3D={handleRetry3DEngine}
+          onRestore3D={handleRestoreOrRemount3D}
+          onSwitchTo2D={() => {
+            setWebglLost(false);
+            setShowLowFpsPrompt(false);
+            updatePrefs({ renderMode: "2D" });
+          }}
+        />
+      )}
 
       {/* PRE-MATCH SETUP */}
       {isSetupOpen && (
@@ -1059,8 +1091,10 @@ export function KadiArena() {
               visualActivePlayerId={visualActivePlayerId}
               isIntroPlaying={isIntroPlaying}
               settingsOpen={showSettings}
-              isFullscreen={orientation.isFullscreen}
-              canFullscreen={orientation.canFullscreen}
+              displayMode={orientation.displayMode}
+              canRequestFullscreen={orientation.canRequestFullscreen}
+              shouldOfferInstallGuide={orientation.shouldOfferInstallGuide}
+              canRequestOrientationLock={orientation.canRequestOrientationLock}
               showActivityFeed={prefs.showActivityFeed}
               perfMonitorSlot={
                 use3DRenderer && prefs.showPerfMonitor && !showSettings ? (
@@ -1087,7 +1121,8 @@ export function KadiArena() {
                 updatePrefs({ showActivityFeed: !prefs.showActivityFeed })
               }
               onToggleOrientation={() => void orientation.toggleOrientation()}
-              onToggleFullscreen={handleToggleFullscreen}
+              onToggleFullscreen={() => void orientation.toggleFullscreen()}
+              onOpenInstallGuide={handleOpenInstallGuide}
               onToggleSettings={() => setShowSettings((prev) => !prev)}
             />
 
@@ -1100,8 +1135,8 @@ export function KadiArena() {
               use3DRenderer={use3DRenderer}
               inspectCamera={inspectCamera}
               showDirectionDebug={showDirectionDebug}
-              isFullscreen={orientation.isFullscreen}
-              canFullscreen={orientation.canFullscreen}
+              isFullscreen={orientation.isFullscreenElement}
+              canFullscreen={orientation.canRequestFullscreen}
               traceMeta={traceMeta}
               onClose={() => setShowSettings(false)}
               onOpenRules={() => setShowRulesModal(true)}
@@ -1121,10 +1156,12 @@ export function KadiArena() {
               onPatchRules={(patch) => handleUpdateCustomRule(patch, true)}
               onToggleInspectCamera={() => setInspectCamera((v) => !v)}
               onToggleDirectionDebug={() => setShowDirectionDebug((d) => !d)}
-              onChangeOrientation={(mode) =>
-                void orientation.applyOrientationPreference(mode)
+              onChangeOrientation={
+                orientation.canRequestOrientationLock
+                  ? (mode) => void orientation.applyOrientationPreference(mode)
+                  : undefined
               }
-              onToggleFullscreen={handleToggleFullscreen}
+              onToggleFullscreen={() => void orientation.toggleFullscreen()}
               onVerifyTrace={handleVerifyMatchTrace}
               onCopyTrace={() => void handleCopyMatchTrace()}
               onDownloadTrace={handleDownloadMatchTrace}
@@ -1349,6 +1386,7 @@ export function KadiArena() {
       <IOSFullscreenModal
         open={orientation.showIosFullscreenGuide}
         reducedMotion={prefs.reducedMotion}
+        iosBrowser={orientation.iosBrowser}
         onClose={orientation.closeIosFullscreenGuide}
       />
 

@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from "next";
-import { Cinzel } from "next/font/google";
+import { Cinzel, JetBrains_Mono, Plus_Jakarta_Sans } from "next/font/google";
 import "./globals.css";
 
 const cinzel = Cinzel({
@@ -9,13 +9,39 @@ const cinzel = Cinzel({
   display: "swap"
 });
 
+const plusJakartaSans = Plus_Jakarta_Sans({
+  subsets: ["latin"],
+  weight: ["500", "600", "700", "800"],
+  variable: "--font-monarch-sans",
+  display: "swap"
+});
+
+const jetbrainsMono = JetBrains_Mono({
+  subsets: ["latin"],
+  weight: ["500", "700", "800"],
+  variable: "--font-monarch-mono",
+  display: "swap"
+});
+
 export const metadata: Metadata = {
-  title: "Kadi — Kenyan Card Game",
-  description: "Multiplayer Kenyan Kadi built with a deterministic TypeScript engine.",
+  title: {
+    default: "KADI — Nairobi Monarch",
+    template: "%s · KADI"
+  },
+  description:
+    "Play Kenyan Kadi solo against AI, challenge friends in private tables, or join live public servers in the Nairobi Midnight Lounge.",
+  applicationName: "KADI",
+  manifest: "/manifest.webmanifest",
   appleWebApp: {
     capable: true,
     statusBarStyle: "black-translucent",
-    title: "Kadi"
+    title: "KADI"
+  },
+  openGraph: {
+    title: "KADI — Nairobi Monarch",
+    description:
+      "Classic Kenyan Kadi reimagined in a minimalist 2D & 3D Nairobi Midnight Lounge.",
+    type: "website"
   }
 };
 
@@ -34,8 +60,11 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" className={cinzel.variable}>
-      <body className="min-h-dvh bg-[#06080D] text-neutral-100 antialiased">
+    <html
+      lang="en"
+      className={`${cinzel.variable} ${plusJakartaSans.variable} ${jetbrainsMono.variable}`}
+    >
+      <body className="min-h-dvh bg-[#06080D] font-sans text-[#E8E0D1] antialiased">
         {children}
       </body>
     </html>

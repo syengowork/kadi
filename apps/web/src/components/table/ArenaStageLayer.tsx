@@ -15,7 +15,7 @@ import { Canvas } from "@react-three/fiber";
 import { Bloom, EffectComposer, Vignette } from "@react-three/postprocessing";
 import { AnimatePresence, motion } from "framer-motion";
 import { AlertTriangle, Layers, RotateCcw } from "lucide-react";
-import { type MutableRefObject, Suspense } from "react";
+import { type MutableRefObject, Suspense, useMemo, useState } from "react";
 import * as THREE from "three";
 import type { CharacterSkinId } from "@/components/characters/character-skins";
 import { ArenaCanvasErrorBoundary } from "@/components/three/ArenaCanvasErrorBoundary";
@@ -38,6 +38,8 @@ import type {
   FlyingCardCue,
   TableShockwaveCue
 } from "@/lib/animation-director";
+import { getDeviceThermalProfile } from "@/lib/device-performance";
+import { usePageVisibility } from "./arena/hooks/usePageVisibility";
 import { TableFallback2D } from "./TableFallback2D";
 
 export interface ArenaStageLayerProps {
@@ -87,8 +89,8 @@ export interface ArenaStageLayerProps {
 }
 
 /**
- * Layer 1 visual stage: mounts the Three.js/R3F WebGL arena wrapped in an Error Boundary
- * and context-loss recovery modal, or switches seamlessly to the zero-WebGL 2D table.
+ * Layer 1 visual stage: mounts a thermally aware Three.js/R3F WebGL arena wrapped in an
+ * Error Boundary and context-loss recovery dialog, or switches seamlessly to the 2D table.
  */
 export function ArenaStageLayer({
   use3DRenderer,
@@ -136,14 +138,31 @@ export function ArenaStageLayer({
   onSwitchTo2D
 }: ArenaStageLayerProps) {
   const { isPortrait, isCompactLandscape } = useArenaViewport();
+  const isPageVisible = usePageVisibility();
+  const [thermalProfile] = useState(() => getDeviceThermalProfile());
+
   const pendingBombCount = pendingBomb?.drawCount ?? 0;
 
-  // Orientation-tuned orbit target keeps the table, cards, hologram & characters centered between top HUD and bottom hand
-  const orbitTarget: [number, number, number] = isPortrait
-    ? [0, -0.02, 0.03]
-    : isCompactLandscape
-      ? [0, 0.01, 0.015]
-      : [0, 0.03, -0.02];
+  // Device-aware feature gates keep laptops & phones cool without degrading readability
+  const enableSoftShadows = highQuality && thermalProfile.allowSoftShadows;
+  const enablePostProcessing =
+    highQuality && thermalProfile.allowPostProcessing && !reducedMotion;
+  const enableEnvLighting = highQuality && thermalProfile.allowEnvLighting;
+  const maxDpr = highQuality
+    ? thermalProfile.maxDprHigh
+    : thermalProfile.maxDprEco;
+
+  const dprRange = useMemo<[number, number]>(() => [1, maxDpr], [maxDpr]);
+
+  // Stable memoized orbit target prevents OrbitControls re-syncing on every game tick
+  const orbitTarget = useMemo<[number, number, number]>(() => {
+    if (isPortrait) return [0, -0.02, 0.03];
+    if (isCompactLandscape) return [0, 0.01, 0.015];
+    return [0, 0.03, -0.02];
+  }, [isPortrait, isCompactLandscape]);
+
+  // Freeze GPU loop completely when tab is hidden or WebGL context is lost
+  const frameloop = isPageVisible && !webglLost ? "always" : "never";
 
   return (
     <>
@@ -156,11 +175,16 @@ export function ArenaStageLayer({
           >
             <Canvas
               key={`canvas-${canvasMountKey}`}
-              shadows={highQuality ? "percentage" : false}
-              dpr={highQuality ? [1, 1.75] : [1, 1.35]}
+              frameloop={frameloop}
+              shadows={enableSoftShadows ? "percentage" : false}
+              dpr={dprRange}
               gl={{
-                antialias: true,
-                powerPreference: "high-performance",
+                antialias: thermalProfile.antialias,
+                powerPreference: highQuality
+                  ? thermalProfile.powerPreference
+                  : "low-power",
+                depth: true,
+                stencil: false,
                 toneMapping: THREE.ACESFilmicToneMapping,
                 toneMappingExposure: 1.08
               }}
@@ -184,9 +208,9 @@ export function ArenaStageLayer({
                 onAutoDowngradeQuality={onAutoDowngradeQuality}
               />
 
-              {/* Lean 4-light studio rig (zero per-frame pointLight overhead or shader recompiles) */}
-              <ambientLight intensity={0.38} color="#DCE4F2" />
-              <hemisphereLight args={["#3C527A", "#241B12", 0.58]} />
+              {/* Lean 4-light studio rig (zero per-frame pointLight overhead) */}
+              <ambientLight intensity={0.4} color="#DCE4F2" />
+              <hemisphereLight args={["#3C527A", "#241B12", 0.6]} />
 
               <spotLight
                 position={[0, 1.32, 0.16]}
@@ -196,9 +220,9 @@ export function ArenaStageLayer({
                 distance={4.4}
                 decay={1.45}
                 color="#FFE6BF"
-                castShadow={highQuality}
-                shadow-mapSize-width={512}
-                shadow-mapSize-height={512}
+                castShadow={enableSoftShadows}
+                shadow-mapSize-width={thermalProfile.shadowMapSize}
+                shadow-mapSize-height={thermalProfile.shadowMapSize}
                 shadow-bias={-0.0004}
               />
 
@@ -209,8 +233,13 @@ export function ArenaStageLayer({
               />
 
               <Suspense fallback={null}>
-                {highQuality && (
-                  <Environment preset="night" environmentIntensity={0.38} />
+                {enableEnvLighting && (
+                  <Environment
+                    preset="night"
+                    resolution={64}
+                    frames={1}
+                    environmentIntensity={0.36}
+                  />
                 )}
               </Suspense>
 
@@ -227,7 +256,7 @@ export function ArenaStageLayer({
               >
                 <ArenaEnvironment3D
                   accentColor={accentColor}
-                  highQuality={highQuality}
+                  highQuality={highQuality && thermalProfile.tier !== "LOW"}
                   reducedMotion={reducedMotion}
                 />
 
@@ -266,6 +295,7 @@ export function ArenaStageLayer({
                 </Suspense>
               </ArenaShakeGroup>
 
+              {/* Static 1-frame baked table shadow: crisp look at ~0ms/frame runtime cost */}
               {highQuality && (
                 <ContactShadows
                   frames={1}
@@ -278,15 +308,16 @@ export function ArenaStageLayer({
                 />
               )}
 
-              {highQuality && (
+              {enablePostProcessing && (
                 <EffectComposer multisampling={0}>
                   <Bloom
                     mipmapBlur
-                    luminanceThreshold={1.22}
-                    intensity={0.44}
-                    radius={0.55}
+                    resolutionScale={0.5}
+                    luminanceThreshold={1.24}
+                    intensity={0.42}
+                    radius={0.5}
                   />
-                  <Vignette eskil={false} offset={0.24} darkness={0.42} />
+                  <Vignette eskil={false} offset={0.24} darkness={0.4} />
                 </EffectComposer>
               )}
 
@@ -336,18 +367,18 @@ export function ArenaStageLayer({
             initial={reducedMotion ? false : { opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={reducedMotion ? undefined : { opacity: 0 }}
-            className="pointer-events-auto fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-md"
+            className="pointer-events-auto fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4"
           >
-            <div className="flex w-full max-w-md flex-col items-center gap-4 rounded-3xl border border-amber-400/55 bg-[#12161E]/96 p-6 text-center shadow-2xl">
-              <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-amber-400/50 bg-amber-500/20 text-amber-300">
+            <div className="flex w-full max-w-md flex-col items-center gap-4 rounded-xl border border-amber-400/50 border-t-2 border-t-[#E6C987] bg-[#0B0E14] p-6 text-center shadow-2xl">
+              <div className="flex h-12 w-12 items-center justify-center rounded-lg border border-amber-400/50 bg-amber-500/15 text-amber-300">
                 <AlertTriangle className="h-6 w-6" />
               </div>
 
               <div>
-                <p className="text-[10px] font-extrabold uppercase tracking-[0.22em] text-amber-300">
+                <p className="font-mono text-[10px] font-extrabold uppercase tracking-[0.22em] text-amber-300">
                   WEBGL CONTEXT PAUSED
                 </p>
-                <h2 className="mt-1 text-lg font-black text-white">
+                <h2 className="mt-1 font-serif text-lg font-black text-white">
                   Recovering 3D Graphics Context
                 </h2>
                 <p className="mt-1.5 text-xs text-neutral-400">
@@ -361,7 +392,7 @@ export function ArenaStageLayer({
                 <button
                   type="button"
                   onClick={onRestore3D}
-                  className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-[#E6C987]/50 bg-[#C49A52]/20 py-2.5 text-xs font-bold text-[#E6C987] hover:bg-[#C49A52]/30"
+                  className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-[#E6C987]/50 bg-[#C49A52]/20 py-2.5 text-xs font-bold text-[#E6C987] transition hover:bg-[#C49A52]/30"
                 >
                   <RotateCcw className="h-3.5 w-3.5" />
                   Restore 3D
@@ -369,7 +400,7 @@ export function ArenaStageLayer({
                 <button
                   type="button"
                   onClick={onSwitchTo2D}
-                  className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-[#C49A52] to-[#E6C987] py-2.5 text-xs font-black text-neutral-950 hover:brightness-110"
+                  className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-gradient-to-r from-[#C49A52] to-[#E6C987] py-2.5 text-xs font-black text-neutral-950 transition hover:brightness-110"
                 >
                   <Layers className="h-3.5 w-3.5" />
                   Play in 2D Mode

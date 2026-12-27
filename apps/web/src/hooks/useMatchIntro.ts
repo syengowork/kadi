@@ -41,6 +41,7 @@ export function useMatchIntro({
   const [spotlightIndex, setSpotlightIndex] = useState<number>(0);
   const [firstPlayerLocked, setFirstPlayerLocked] = useState<boolean>(false);
 
+  const introPhaseRef = useRef<MatchIntroPhase>("ACTIVE");
   const runCounterRef = useRef<number>(0);
   const cancelRef = useRef<(() => void) | null>(null);
 
@@ -57,6 +58,11 @@ export function useMatchIntro({
       onIntroComplete
     };
   }, [onSpawnShuffleWave, onSetDealFlights, onIntroComplete]);
+
+  const setPhaseSync = useCallback((next: MatchIntroPhase) => {
+    introPhaseRef.current = next;
+    setIntroPhase(next);
+  }, []);
 
   const cancelActiveIntro = useCallback(() => {
     cancelRef.current?.();
@@ -76,18 +82,19 @@ export function useMatchIntro({
       if (meta.speed === "SKIP") {
         setSpotlightIndex(meta.startingPlayerIndex);
         setFirstPlayerLocked(true);
-        setIntroPhase("ACTIVE");
+        setPhaseSync("ACTIVE");
         callbacksRef.current.onIntroComplete();
       } else {
         setSpotlightIndex(0);
         setFirstPlayerLocked(false);
-        setIntroPhase("SHUFFLING");
+        setPhaseSync("SHUFFLING");
       }
     },
-    [cancelActiveIntro]
+    [cancelActiveIntro, setPhaseSync]
   );
 
   const skipIntro = useCallback(() => {
+    if (introPhaseRef.current === "ACTIVE") return;
     audioDirector.unlock();
     cancelActiveIntro();
     if (introMeta !== null) {
@@ -95,17 +102,17 @@ export function useMatchIntro({
     }
     setFirstPlayerLocked(true);
     callbacksRef.current.onSetDealFlights([]);
-    setIntroPhase("ACTIVE");
+    setPhaseSync("ACTIVE");
     callbacksRef.current.onIntroComplete();
-  }, [cancelActiveIntro, introMeta]);
+  }, [cancelActiveIntro, introMeta, setPhaseSync]);
 
   const resetIntro = useCallback(() => {
     cancelActiveIntro();
     setIntroMeta(null);
-    setIntroPhase("ACTIVE");
+    setPhaseSync("ACTIVE");
     setSpotlightIndex(0);
     setFirstPlayerLocked(false);
-  }, [cancelActiveIntro]);
+  }, [cancelActiveIntro, setPhaseSync]);
 
   useEffect(() => {
     if (introMeta === null || introMeta.speed === "SKIP") {
@@ -125,8 +132,7 @@ export function useMatchIntro({
       }, ms);
     };
 
-    const cleanup = () => {
-      cancelled = true;
+    const clearTimers = () => {
       if (activeTimer !== null) {
         window.clearTimeout(activeTimer);
         activeTimer = null;
@@ -137,18 +143,38 @@ export function useMatchIntro({
       secondaryTimers.length = 0;
     };
 
+    // Fast-complete cleanly if user switches apps/tabs mid-intro so mid-air cards never stall
+    const handleVisibility = () => {
+      if (document.visibilityState === "hidden" && introPhaseRef.current !== "ACTIVE") {
+        cancelled = true;
+        clearTimers();
+        setSpotlightIndex(introMeta.startingPlayerIndex);
+        setFirstPlayerLocked(true);
+        callbacksRef.current.onSetDealFlights([]);
+        setPhaseSync("ACTIVE");
+        callbacksRef.current.onIntroComplete();
+      }
+    };
+
+    const cleanup = () => {
+      cancelled = true;
+      clearTimers();
+      document.removeEventListener("visibilitychange", handleVisibility);
+    };
+
+    document.addEventListener("visibilitychange", handleVisibility);
     cancelRef.current = cleanup;
     const isQuick = introMeta.speed === "QUICK";
 
     if (reducedMotion) {
       waitThen(20, () => {
-        setIntroPhase("REVEALING_FIRST");
+        setPhaseSync("REVEALING_FIRST");
         setSpotlightIndex(introMeta.startingPlayerIndex);
         setFirstPlayerLocked(true);
         audioDirector.play("intro-reveal");
 
         waitThen(isQuick ? 550 : 1000, () => {
-          setIntroPhase("ACTIVE");
+          setPhaseSync("ACTIVE");
           callbacksRef.current.onIntroComplete();
         });
       });
@@ -168,7 +194,7 @@ export function useMatchIntro({
       });
 
       waitThen(isQuick ? 380 : 720, () => {
-        setIntroPhase("REVEALING_FIRST");
+        setPhaseSync("REVEALING_FIRST");
         setFirstPlayerLocked(false);
 
         const totalSteps = isQuick
@@ -190,7 +216,7 @@ export function useMatchIntro({
             audioDirector.play("intro-reveal");
 
             waitThen(isQuick ? 420 : 720, () => {
-              setIntroPhase("DEALING");
+              setPhaseSync("DEALING");
               const deal = buildInitialDealCues({
                 playerCount: introMeta.playerCount,
                 initialHandSize: introMeta.initialHandSize,
@@ -212,7 +238,7 @@ export function useMatchIntro({
 
               waitThen(deal.totalDurationMs, () => {
                 callbacksRef.current.onSetDealFlights([]);
-                setIntroPhase("ACTIVE");
+                setPhaseSync("ACTIVE");
                 callbacksRef.current.onIntroComplete();
               });
             });
@@ -229,7 +255,7 @@ export function useMatchIntro({
     });
 
     return cleanup;
-  }, [introMeta, reducedMotion]);
+  }, [introMeta, reducedMotion, setPhaseSync]);
 
   return {
     introMeta,

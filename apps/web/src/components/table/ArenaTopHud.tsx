@@ -21,6 +21,7 @@ import {
 } from "@/components/icons/KadiIcons";
 import { TurnTimerFuse } from "@/components/multiplayer/TurnTimerFuse";
 import { useArenaViewport } from "@/hooks/useArenaViewport";
+import type { DisplayMode } from "@/hooks/useMobileOrientation";
 
 const SQUAD_NUMBER_COLORS = [
   "#F5C451", // 1 - Gold (Local)
@@ -31,6 +32,24 @@ const SQUAD_NUMBER_COLORS = [
   "#FBBF24"  // 6 - Amber
 ] as const;
 
+/** Custom minimalist Home-Screen Install glyph (distinct from native Fullscreen API toggle) */
+function InstallAppIcon({ className }: { readonly className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.85}
+      strokeLinecap="square"
+      strokeLinejoin="miter"
+      className={className}
+    >
+      <path d="M12 14V4M8.5 7.5L12 4L15.5 7.5" />
+      <path d="M5 13V19.5H19V13" />
+    </svg>
+  );
+}
+
 export interface ArenaTopHudProps {
   readonly players: readonly PublicPlayerView[];
   readonly localPlayerId: string;
@@ -40,8 +59,10 @@ export interface ArenaTopHudProps {
   readonly visualActivePlayerId: string;
   readonly isIntroPlaying: boolean;
   readonly settingsOpen?: boolean;
-  readonly isFullscreen?: boolean;
-  readonly canFullscreen?: boolean;
+  readonly displayMode?: DisplayMode;
+  readonly canRequestFullscreen?: boolean;
+  readonly shouldOfferInstallGuide?: boolean;
+  readonly canRequestOrientationLock?: boolean;
   readonly showActivityFeed?: boolean;
   readonly turnDeadline?: TurnDeadline | null;
   readonly serverClockOffsetMs?: number;
@@ -50,6 +71,7 @@ export interface ArenaTopHudProps {
   readonly onToggleActivityFeed?: () => void;
   readonly onToggleOrientation?: () => void;
   readonly onToggleFullscreen?: () => void;
+  readonly onOpenInstallGuide?: () => void;
   readonly onToggleSettings: () => void;
   readonly onLeaveRoom?: () => void;
 }
@@ -57,9 +79,11 @@ export interface ArenaTopHudProps {
 /**
  * Minimalist Arena Top HUD:
  * - Top-Left: CoD Mobile–inspired all-player squad stack (active turn lights up).
- *   Automatically tightens on ultra-short iPhone Safari landscape screens to prevent feed overlap.
- * - Top-Right: Minimal stopwatch (online) + grouped custom Kadi icon controls,
- *   with the optional 3D performance strip tucked cleanly right underneath them.
+ *   Automatically tightens on ultra-short mobile landscape screens to prevent feed overlap.
+ * - Top-Right: Minimal stopwatch (online) + feature-detected controls:
+ *   - Native fullscreen toggle only where Fullscreen API is supported.
+ *   - Dedicated Install App button on iPhone browser tabs (never misrepresented as Exit Fullscreen).
+ *   - Standalone installed PWA omits redundant fullscreen toggles cleanly.
  */
 export function ArenaTopHud({
   players,
@@ -69,8 +93,10 @@ export function ArenaTopHud({
   visualActivePlayerId,
   isIntroPlaying,
   settingsOpen = false,
-  isFullscreen = false,
-  canFullscreen = false,
+  displayMode = "BROWSER",
+  canRequestFullscreen = false,
+  shouldOfferInstallGuide = false,
+  canRequestOrientationLock = false,
   showActivityFeed = true,
   turnDeadline = null,
   serverClockOffsetMs = 0,
@@ -79,6 +105,7 @@ export function ArenaTopHud({
   onToggleActivityFeed,
   onToggleOrientation,
   onToggleFullscreen,
+  onOpenInstallGuide,
   onToggleSettings,
   onLeaveRoom
 }: ArenaTopHudProps) {
@@ -90,6 +117,7 @@ export function ArenaTopHud({
   } = useArenaViewport();
 
   const isDenseUltra = isUltraCompactLandscape && players.length >= 5;
+  const isNativeFullscreen = displayMode === "NATIVE_FULLSCREEN";
 
   const iconBtnClass = isCompactLandscape
     ? "flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-white/12 bg-[#0B0E14]/72 text-[#E8E0D1] backdrop-blur-sm transition hover:border-[#E6C987]/65 hover:text-[#E6C987]"
@@ -287,11 +315,11 @@ export function ArenaTopHud({
             </button>
           )}
 
-          {isMobile && onToggleOrientation && (
+          {isMobile && canRequestOrientationLock && onToggleOrientation && (
             <button
               type="button"
-              title={isPortrait ? "Switch to Landscape" : "Switch to Portrait"}
-              aria-label={isPortrait ? "Switch to Landscape" : "Switch to Portrait"}
+              title={isPortrait ? "Lock Landscape" : "Lock Portrait"}
+              aria-label={isPortrait ? "Lock Landscape" : "Lock Portrait"}
               onClick={onToggleOrientation}
               className={[
                 iconBtnClass,
@@ -306,23 +334,43 @@ export function ArenaTopHud({
             </button>
           )}
 
-          {canFullscreen && onToggleFullscreen && (
-            <button
-              type="button"
-              title={isFullscreen ? "Exit Fullscreen" : "Fullscreen / Hide Browser Bars"}
-              aria-label={
-                isFullscreen ? "Exit Fullscreen" : "Enter Fullscreen or Hide Browser Bars"
-              }
-              onClick={onToggleFullscreen}
-              className={iconBtnClass}
-            >
-              {isFullscreen ? (
-                <KadiFullscreenExitIcon className={`${iconSize} text-[#E6C987]`} />
-              ) : (
-                <KadiFullscreenEnterIcon className={`${iconSize} text-[#E6C987]`} />
-              )}
-            </button>
-          )}
+          {/* Native Fullscreen API Toggle (Android, Desktop, Supported iPad) */}
+          {displayMode !== "STANDALONE_APP" &&
+            canRequestFullscreen &&
+            onToggleFullscreen && (
+              <button
+                type="button"
+                title={isNativeFullscreen ? "Exit Fullscreen" : "Enter Fullscreen"}
+                aria-label={isNativeFullscreen ? "Exit Fullscreen" : "Enter Fullscreen"}
+                onClick={onToggleFullscreen}
+                className={iconBtnClass}
+              >
+                {isNativeFullscreen ? (
+                  <KadiFullscreenExitIcon className={`${iconSize} text-[#E6C987]`} />
+                ) : (
+                  <KadiFullscreenEnterIcon className={`${iconSize} text-[#E6C987]`} />
+                )}
+              </button>
+            )}
+
+          {/* Dedicated iPhone Home Screen Install Guide Trigger (Never shown in Standalone App) */}
+          {displayMode === "BROWSER" &&
+            !canRequestFullscreen &&
+            shouldOfferInstallGuide &&
+            onOpenInstallGuide && (
+              <button
+                type="button"
+                title="Install KADI for App-Like Fullscreen"
+                aria-label="How to install KADI on iPhone Home Screen"
+                onClick={onOpenInstallGuide}
+                className={[
+                  iconBtnClass,
+                  "border-emerald-400/35 text-emerald-300 hover:border-emerald-400"
+                ].join(" ")}
+              >
+                <InstallAppIcon className={iconSize} />
+              </button>
+            )}
 
           <button
             type="button"

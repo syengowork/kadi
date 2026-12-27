@@ -1,7 +1,7 @@
 "use client";
 
 import { AnimatePresence, motion } from "framer-motion";
-import { RotateCw, Smartphone, X } from "lucide-react";
+import { KadiCloseIcon, KadiRotateIcon } from "@/components/icons/KadiIcons";
 
 export interface MobileOrientationPromptProps {
   readonly open: boolean;
@@ -11,6 +11,10 @@ export interface MobileOrientationPromptProps {
   readonly onDismiss: () => void;
 }
 
+/**
+ * Minimalist non-blocking rotation notice shown only on devices where orientation lock
+ * was requested by the player and requires a physical turn.
+ */
 export function MobileOrientationPrompt({
   open,
   targetOrientation,
@@ -25,28 +29,29 @@ export function MobileOrientationPrompt({
       {open && targetOrientation !== null && (
         <motion.div
           role="status"
-          initial={reducedMotion ? false : { opacity: 0, y: -10, scale: 0.96 }}
+          initial={reducedMotion ? false : { opacity: 0, y: -8, scale: 0.96 }}
           animate={{ opacity: 1, y: 0, scale: 1 }}
-          exit={reducedMotion ? undefined : { opacity: 0, y: -10, scale: 0.96 }}
-          className="pointer-events-auto z-30 flex max-w-[92vw] items-center gap-2.5 rounded-2xl border border-[#E6C987]/55 bg-[#12161E]/95 px-3.5 py-2 text-left text-[11px] shadow-2xl backdrop-blur-md"
+          exit={reducedMotion ? undefined : { opacity: 0, y: -8, scale: 0.96 }}
+          transition={{ duration: 0.16 }}
+          className="pointer-events-auto z-30 flex max-w-[92vw] items-center gap-2.5 rounded-lg border border-white/12 border-l-2 border-l-[#E6C987] bg-[#0B0E14]/94 px-3 py-2 text-left text-[11px] shadow-2xl backdrop-blur-md"
         >
-          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-[#E6C987]/40 bg-[#C49A52]/20 text-[#E6C987]">
-            <Smartphone
-              className={`h-4 w-4 transition-transform duration-500 ${
+          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-[#C49A52]/40 bg-[#C49A52]/15 text-[#E6C987]">
+            <KadiRotateIcon
+              className={`h-4 w-4 transition-transform duration-300 ${
                 wantsLandscape ? "-rotate-90" : "rotate-0"
               }`}
             />
-          </div>
+          </span>
 
           <div className="min-w-0 leading-tight">
-            <p className="font-black text-white">
+            <p className="font-bold text-white">
               {wantsLandscape
-                ? "Rotate Phone for Widescreen Landscape"
-                : "Rotate Phone Upright for Portrait"}
+                ? "Rotate sideways for widescreen"
+                : "Rotate upright for portrait"}
             </p>
             <p className="mt-0.5 text-[10px] text-neutral-400">
               {wantsLandscape
-                ? "Unlock your phone's rotation lock for the full tabletop view."
+                ? "Or switch back to Auto to play in either orientation."
                 : "Turn your device vertically, or switch back to Auto."}
             </p>
           </div>
@@ -54,9 +59,8 @@ export function MobileOrientationPrompt({
           <button
             type="button"
             onClick={onSwitchToAuto}
-            className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-white/15 bg-black/45 px-2.5 py-1.5 text-[10px] font-bold text-[#E6C987] transition hover:border-[#E6C987]"
+            className="shrink-0 rounded border border-[#C49A52]/45 bg-[#C49A52]/15 px-2 py-1 font-mono text-[10px] font-bold uppercase tracking-wider text-[#E6C987] transition hover:bg-[#C49A52]/25"
           >
-            <RotateCw className="h-3 w-3" />
             Auto
           </button>
 
@@ -64,9 +68,9 @@ export function MobileOrientationPrompt({
             type="button"
             aria-label="Dismiss rotation prompt"
             onClick={onDismiss}
-            className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg text-neutral-400 hover:bg-white/10 hover:text-white"
+            className="flex h-6 w-6 shrink-0 items-center justify-center rounded border border-white/10 bg-white/5 text-neutral-400 transition hover:border-[#E6C987]/60 hover:text-white"
           >
-            <X className="h-3.5 w-3.5" />
+            <KadiCloseIcon className="h-3.5 w-3.5" />
           </button>
         </motion.div>
       )}

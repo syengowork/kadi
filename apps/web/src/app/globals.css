@@ -1,5 +1,11 @@
 @import "tailwindcss";
 
+@theme inline {
+  --font-serif: var(--font-monarch-serif), "Cinzel", Georgia, serif;
+  --font-sans: var(--font-monarch-sans), "Plus Jakarta Sans", system-ui, sans-serif;
+  --font-mono: var(--font-monarch-mono), "JetBrains Mono", ui-monospace, monospace;
+}
+
 html,
 body {
   width: 100%;
@@ -7,6 +13,8 @@ body {
   margin: 0;
   padding: 0;
   background-color: #06080d;
+  color: #e8e0d1;
+  font-family: var(--font-sans);
   overscroll-behavior: none;
   touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
@@ -27,4 +35,31 @@ body:-webkit-full-screen {
 
 ::backdrop {
   background-color: #06080d;
+}
+
+/* Subtle Afro-Deco diamond table weave for launcher & lobby surfaces */
+.bg-monarch-lattice {
+  background-image:
+    linear-gradient(135deg, rgba(196, 154, 82, 0.055) 25%, transparent 25%),
+    linear-gradient(225deg, rgba(196, 154, 82, 0.055) 25%, transparent 25%),
+    linear-gradient(45deg, rgba(196, 154, 82, 0.04) 25%, transparent 25%),
+    linear-gradient(315deg, rgba(196, 154, 82, 0.04) 25%, transparent 25%);
+  background-position: 24px 0, 24px 0, 0 0, 0 0;
+  background-size: 48px 48px;
+}
+
+/* Thin obsidian-and-brass scrollbars for drawers & modals */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(196, 154, 82, 0.35) transparent;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }

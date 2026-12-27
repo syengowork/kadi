@@ -3,11 +3,21 @@
 import { type Suit, SUITS } from "@kadi/game-engine";
 import { ContactShadows, Environment, Grid, OrbitControls } from "@react-three/drei";
 import { Canvas, useFrame } from "@react-three/fiber";
-import { Eye, Grid3X3, Orbit, RotateCw, Sparkles, Target } from "lucide-react";
+import { useReducedMotion } from "framer-motion";
+import {
+  ArrowLeft,
+  Eye,
+  Grid3X3,
+  Orbit,
+  RotateCw,
+  Sparkles,
+  Target
+} from "lucide-react";
 import Link from "next/link";
-import { Suspense, useRef, useState } from "react";
+import { Suspense, useCallback, useRef, useState } from "react";
 import * as THREE from "three";
 import { SUIT_THEMES } from "@/components/cards/card-tokens";
+import { CharacterFacePortrait } from "./CharacterFacePortrait";
 import {
   CHARACTER_ANIMATION_STATES,
   type CharacterAnimationState,
@@ -24,7 +34,11 @@ type CameraAnglePreset = "FRONT" | "THREE_QUARTER" | "SIDE" | "REAR";
 const CAMERA_PRESETS: Readonly<
   Record<
     CameraAnglePreset,
-    { readonly label: string; readonly lineup: readonly [number, number, number]; readonly single: readonly [number, number, number] }
+    {
+      readonly label: string;
+      readonly lineup: readonly [number, number, number];
+      readonly single: readonly [number, number, number];
+    }
   >
 > = {
   FRONT: {
@@ -52,21 +66,33 @@ const CAMERA_PRESETS: Readonly<
 function ShowroomCameraRig({
   targetPosition,
   triggerToken,
+  cancelToken,
   reducedMotion
 }: {
   readonly targetPosition: readonly [number, number, number];
   readonly triggerToken: number;
+  readonly cancelToken: number;
   readonly reducedMotion: boolean;
 }) {
   const activeRef = useRef<boolean>(false);
-  const lastTokenRef = useRef<number>(triggerToken);
+  const lastTriggerRef = useRef<number>(triggerToken);
+  const lastCancelRef = useRef<number>(cancelToken);
   const goalRef = useRef<THREE.Vector3>(new THREE.Vector3(...targetPosition));
 
   useFrame((state, delta) => {
-    if (lastTokenRef.current !== triggerToken) {
-      lastTokenRef.current = triggerToken;
-      goalRef.current.set(targetPosition[0], targetPosition[1], targetPosition[2]);
+    if (lastTriggerRef.current !== triggerToken) {
+      lastTriggerRef.current = triggerToken;
+      goalRef.current.set(
+        targetPosition[0],
+        targetPosition[1],
+        targetPosition[2]
+      );
       activeRef.current = true;
+    }
+
+    if (lastCancelRef.current !== cancelToken) {
+      lastCancelRef.current = cancelToken;
+      activeRef.current = false;
     }
 
     if (!activeRef.current) return;
@@ -113,28 +139,36 @@ function TurntableCharacterSlot({
   useFrame((_, delta) => {
     const grp = spinRef.current;
     if (!grp) return;
+    const clamped = Math.min(delta, 0.05);
     if (autoSpin && !reducedMotion) {
-      grp.rotation.y += Math.min(delta, 0.05) * 0.65;
+      grp.rotation.y += clamped * 0.65;
     } else if (!autoSpin) {
-      grp.rotation.y += (0 - grp.rotation.y) * Math.min(1, delta * 8);
+      grp.rotation.y += (0 - grp.rotation.y) * Math.min(1, clamped * 8);
     }
   });
 
   const skin = CHARACTER_SKINS[skinId];
+  const ringColor = skin.reactiveAccent
+    ? animState === "BOMBED"
+      ? "#FF3B6B"
+      : animState === "KADI" || animState === "VICTORY"
+        ? "#F5C451"
+        : accentColor
+    : skin.swatchAccent;
 
   return (
     <group position={[position[0], position[1], position[2]]}>
       {/* Neutral Showroom Pedestal Plinth */}
       <mesh position={[0, -0.012, 0]} receiveShadow>
         <cylinderGeometry args={[0.095, 0.105, 0.024, 24]} />
-        <meshStandardMaterial color="#171B22" roughness={0.55} metalness={0.22} />
+        <meshStandardMaterial color="#141820" roughness={0.55} metalness={0.25} />
       </mesh>
       <mesh position={[0, 0.001, 0]} rotation={[-Math.PI / 2, 0, 0]}>
         <ringGeometry args={[0.088, 0.094, 32]} />
         <meshStandardMaterial
-          color={skin.swatchAccent}
-          emissive={skin.swatchAccent}
-          emissiveIntensity={0.45}
+          color={ringColor}
+          emissive={ringColor}
+          emissiveIntensity={0.48}
           roughness={0.3}
           metalness={0.85}
         />
@@ -159,15 +193,21 @@ function TurntableCharacterSlot({
 }
 
 export function CharacterShowroom() {
+  const prefersReducedMotion = useReducedMotion();
+  const [reducedMotionOverride, setReducedMotionOverride] = useState<boolean | null>(
+    null
+  );
+  const reducedMotion = reducedMotionOverride ?? Boolean(prefersReducedMotion);
+
   const [focusSkin, setFocusSkin] = useState<CharacterSkinId | "ALL">("ALL");
   const [animState, setAnimState] = useState<CharacterAnimationState>("IDLE");
   const [cameraPreset, setCameraPreset] = useState<CameraAnglePreset>("FRONT");
   const [cameraTrigger, setCameraTrigger] = useState<number>(0);
+  const [cancelCameraToken, setCancelCameraToken] = useState<number>(0);
   const [activeSuit, setActiveSuit] = useState<Suit>("SPADES");
   const [autoSpin, setAutoSpin] = useState<boolean>(false);
   const [wireframe, setWireframe] = useState<boolean>(false);
-  const [showAnchors, setShowAnchors] = useState<boolean>(true);
-  const [reducedMotion, setReducedMotion] = useState<boolean>(false);
+  const [showAnchors, setShowAnchors] = useState<boolean>(false);
 
   const accentColor = SUIT_THEMES[activeSuit].accent;
 
@@ -189,52 +229,87 @@ export function CharacterShowroom() {
     setCameraTrigger((n) => n + 1);
   };
 
+  const handleOrbitStart = useCallback(() => {
+    setCancelCameraToken((n) => n + 1);
+  }, []);
+
+  const focusedSkinMeta = focusSkin === "ALL" ? null : CHARACTER_SKINS[focusSkin];
+
   return (
-    <div className="min-h-dvh bg-[#0B0E14] text-[#E8E0D1]">
-      <div className="mx-auto flex max-w-7xl flex-col gap-5 px-4 py-6 md:px-8">
-        {/* Header */}
-        <header className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[#C49A52]/25 bg-[#141820]/90 p-4 backdrop-blur-md">
-          <div>
-            <div className="flex items-center gap-2">
-              <span className="rounded-full border border-[#C49A52]/50 bg-[#C49A52]/15 px-3 py-0.5 text-[11px] font-bold tracking-[0.2em] text-[#E6C987]">
-                CHARACTER SHOWROOM · PLAYER_CHARACTERS.GLB
-              </span>
-              <span className="font-mono text-xs text-neutral-400">
-                Normalized 0.205m · Articulated Pivots + Anchors
-              </span>
+    <div className="relative min-h-dvh overflow-x-hidden bg-[#06080D] pt-[max(0.85rem,env(safe-area-inset-top))] pr-[max(1rem,env(safe-area-inset-right))] pb-[max(1.25rem,env(safe-area-inset-bottom))] pl-[max(1rem,env(safe-area-inset-left))] text-[#E8E0D1] md:px-6 md:py-6">
+      {/* Nairobi Midnight Lounge Backdrop */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-0"
+        style={{
+          background:
+            "radial-gradient(ellipse 75% 48% at 50% 8%, rgba(18, 59, 50, 0.34) 0%, rgba(11, 22, 34, 0.25) 48%, rgba(6, 8, 13, 0.98) 100%)"
+        }}
+      />
+      <div
+        aria-hidden="true"
+        className="bg-monarch-lattice pointer-events-none fixed inset-0 opacity-50"
+      />
+
+      <div className="relative z-10 mx-auto flex max-w-7xl flex-col gap-4">
+        {/* Minimalist Header */}
+        <header className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/12 border-t-2 border-t-[#C49A52] bg-[#0B0E14]/92 p-4 shadow-xl backdrop-blur-lg">
+          <div className="flex items-center gap-3">
+            <Link
+              href="/"
+              aria-label="Back to Home"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-white/12 bg-white/5 text-neutral-300 transition hover:border-[#E6C987]/65 hover:text-[#E6C987]"
+            >
+              <ArrowLeft className="h-4 w-4" />
+            </Link>
+            <div className="leading-tight">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-mono text-[9.5px] font-bold uppercase tracking-[0.22em] text-[#E6C987]">
+                  CHARACTER SHOWROOM
+                </span>
+                <span className="hidden font-mono text-[9.5px] text-neutral-500 sm:inline">
+                  player_characters.glb · 0.205m
+                </span>
+              </div>
+              <h1 className="mt-0.5 font-serif text-lg font-black tracking-wide text-white md:text-xl">
+                Nairobi Lounge Roster
+              </h1>
             </div>
-            <h1 className="mt-1.5 text-xl font-black tracking-tight text-white md:text-2xl">
-              Nairobi Lounge Low-Poly Character Inspector
-            </h1>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <nav className="flex flex-wrap items-center gap-1.5">
             <Link
               href="/table"
-              className="rounded-xl bg-[#C49A52] px-4 py-2 text-xs font-bold text-neutral-950 transition hover:bg-[#E6C987]"
+              className="rounded-md bg-gradient-to-r from-[#C49A52] to-[#E6C987] px-3.5 py-1.5 font-mono text-[10.5px] font-black uppercase tracking-wider text-neutral-950 transition hover:brightness-110"
             >
-              Open 3D Table Arena
+              3D Table
             </Link>
             <Link
               href="/card-3d"
-              className="rounded-xl border border-neutral-700 px-3.5 py-2 text-xs font-semibold text-neutral-300 hover:border-neutral-500 hover:text-white"
+              className="rounded-md border border-white/12 bg-white/5 px-3 py-1.5 text-[11px] font-semibold text-neutral-300 transition hover:border-[#E6C987]/60 hover:text-white"
             >
-              3D Card Benchmark
+              3D Card
+            </Link>
+            <Link
+              href="/cards-preview"
+              className="rounded-md border border-white/12 bg-white/5 px-3 py-1.5 text-[11px] font-semibold text-neutral-300 transition hover:border-[#E6C987]/60 hover:text-white"
+            >
+              54 Cards
             </Link>
             <Link
               href="/playground"
-              className="rounded-xl border border-neutral-700 px-3.5 py-2 text-xs font-semibold text-neutral-300 hover:border-neutral-500 hover:text-white"
+              className="rounded-md border border-white/12 bg-white/5 px-3 py-1.5 text-[11px] font-semibold text-neutral-300 transition hover:border-[#E6C987]/60 hover:text-white"
             >
-              Engine Playground
+              Playground
             </Link>
-          </div>
+          </nav>
         </header>
 
         {/* Main Studio Grid */}
-        <div className="grid gap-5 lg:grid-cols-12">
-          {/* 3D Neutral Studio Canvas */}
-          <section className="relative overflow-hidden rounded-3xl border border-[#C49A52]/30 bg-[#10141C] shadow-2xl lg:col-span-8">
-            <div className="h-[520px] w-full md:h-[600px]">
+        <div className="grid gap-4 lg:grid-cols-12">
+          {/* 3D Studio Viewport */}
+          <section className="relative overflow-hidden rounded-xl border border-white/12 border-t-[#C49A52]/60 bg-[#0B0F16] shadow-2xl lg:col-span-8">
+            <div className="h-[460px] w-full sm:h-[540px] lg:h-[600px]">
               <Canvas
                 shadows="percentage"
                 dpr={[1, 2]}
@@ -245,7 +320,7 @@ export function CharacterShowroom() {
                 }}
                 camera={{ position: [0, 0.16, 0.92], fov: 34, near: 0.02, far: 15 }}
               >
-                <color attach="background" args={["#11151E"]} />
+                <color attach="background" args={["#0D121B"]} />
 
                 {/* Neutral 3-Point Studio Lighting Rig */}
                 <ambientLight intensity={0.45} color="#EEF2F8" />
@@ -278,10 +353,10 @@ export function CharacterShowroom() {
                   args={[4, 4]}
                   cellSize={0.08}
                   cellThickness={0.6}
-                  cellColor="#252C38"
+                  cellColor="#1E2633"
                   sectionSize={0.32}
                   sectionThickness={1.1}
-                  sectionColor="#4A5568"
+                  sectionColor="#3C4759"
                   fadeDistance={2.8}
                 />
 
@@ -319,6 +394,7 @@ export function CharacterShowroom() {
                 <ShowroomCameraRig
                   targetPosition={cameraTargetPos}
                   triggerToken={cameraTrigger}
+                  cancelToken={cancelCameraToken}
                   reducedMotion={reducedMotion}
                 />
 
@@ -329,23 +405,35 @@ export function CharacterShowroom() {
                   maxDistance={1.65}
                   enableDamping={!reducedMotion}
                   dampingFactor={0.08}
+                  onStart={handleOrbitStart}
                 />
               </Canvas>
             </div>
 
+            {/* Subtle Top-Left State Pill */}
+            <div className="pointer-events-none absolute top-3 left-3 flex items-center gap-1.5 font-mono text-[9.5px] font-bold uppercase tracking-wider">
+              <span className="rounded border border-white/12 bg-[#0B0E14]/82 px-2 py-1 text-[#E6C987] backdrop-blur-sm">
+                {focusSkin === "ALL" ? "4-Skin Lineup" : CHARACTER_SKINS[focusSkin].name}
+              </span>
+              <span className="rounded border border-white/12 bg-[#0B0E14]/82 px-2 py-1 text-neutral-300 backdrop-blur-sm">
+                {animState}
+              </span>
+            </div>
+
             {/* Bottom Camera & Viewport Controls */}
-            <div className="pointer-events-none absolute inset-x-4 bottom-4 flex flex-wrap items-center justify-between gap-2">
-              <div className="pointer-events-auto flex flex-wrap items-center gap-1.5">
+            <div className="pointer-events-none absolute inset-x-3 bottom-3 flex flex-wrap items-center justify-between gap-2">
+              <div className="pointer-events-auto flex flex-wrap items-center gap-1">
                 {(Object.keys(CAMERA_PRESETS) as CameraAnglePreset[]).map((preset) => (
                   <button
                     key={preset}
                     type="button"
+                    aria-pressed={cameraPreset === preset}
                     onClick={() => handleSelectCameraPreset(preset)}
                     className={[
-                      "rounded-lg border px-2.5 py-1.5 text-[11px] font-bold backdrop-blur-md transition",
+                      "rounded-md border px-2.5 py-1.5 font-mono text-[10px] font-bold uppercase tracking-wider backdrop-blur-md transition",
                       cameraPreset === preset
                         ? "border-[#E6C987] bg-[#C49A52] text-neutral-950"
-                        : "border-white/15 bg-black/60 text-neutral-200 hover:bg-black/80"
+                        : "border-white/12 bg-[#0B0E14]/75 text-neutral-200 hover:border-[#E6C987]/55"
                     ].join(" ")}
                   >
                     {CAMERA_PRESETS[preset].label}
@@ -353,15 +441,16 @@ export function CharacterShowroom() {
                 ))}
               </div>
 
-              <div className="pointer-events-auto flex items-center gap-1.5">
+              <div className="pointer-events-auto flex items-center gap-1">
                 <button
                   type="button"
+                  aria-pressed={autoSpin}
                   onClick={() => setAutoSpin((s) => !s)}
                   className={[
-                    "inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold backdrop-blur-md",
+                    "inline-flex items-center gap-1 rounded-md border px-2.5 py-1.5 font-mono text-[10px] font-bold uppercase backdrop-blur-md transition",
                     autoSpin
                       ? "border-[#E6C987] bg-[#C49A52]/25 text-[#E6C987]"
-                      : "border-white/15 bg-black/60 text-neutral-200"
+                      : "border-white/12 bg-[#0B0E14]/75 text-neutral-200 hover:border-white/30"
                   ].join(" ")}
                 >
                   <Orbit className="h-3.5 w-3.5" />
@@ -369,25 +458,27 @@ export function CharacterShowroom() {
                 </button>
                 <button
                   type="button"
+                  aria-pressed={wireframe}
                   onClick={() => setWireframe((w) => !w)}
                   className={[
-                    "inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold backdrop-blur-md",
+                    "inline-flex items-center gap-1 rounded-md border px-2.5 py-1.5 font-mono text-[10px] font-bold uppercase backdrop-blur-md transition",
                     wireframe
                       ? "border-sky-400 bg-sky-500/25 text-sky-200"
-                      : "border-white/15 bg-black/60 text-neutral-200"
+                      : "border-white/12 bg-[#0B0E14]/75 text-neutral-200 hover:border-white/30"
                   ].join(" ")}
                 >
                   <Grid3X3 className="h-3.5 w-3.5" />
-                  Wireframe
+                  Wire
                 </button>
                 <button
                   type="button"
+                  aria-pressed={showAnchors}
                   onClick={() => setShowAnchors((a) => !a)}
                   className={[
-                    "inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold backdrop-blur-md",
+                    "inline-flex items-center gap-1 rounded-md border px-2.5 py-1.5 font-mono text-[10px] font-bold uppercase backdrop-blur-md transition",
                     showAnchors
                       ? "border-emerald-400 bg-emerald-500/25 text-emerald-200"
-                      : "border-white/15 bg-black/60 text-neutral-200"
+                      : "border-white/12 bg-[#0B0E14]/75 text-neutral-200 hover:border-white/30"
                   ].join(" ")}
                 >
                   <Target className="h-3.5 w-3.5" />
@@ -397,22 +488,23 @@ export function CharacterShowroom() {
             </div>
           </section>
 
-          {/* Right Inspection Panel */}
-          <aside className="flex flex-col gap-4 rounded-3xl border border-[#C49A52]/25 bg-[#141820]/90 p-5 lg:col-span-4">
-            {/* 1. Lineup / Single Skin Focus */}
+          {/* Right Inspection Console */}
+          <aside className="flex flex-col gap-4 rounded-xl border border-white/12 border-t-[#C49A52]/65 bg-[#0B0E14]/92 p-4 shadow-2xl backdrop-blur-lg lg:col-span-4">
+            {/* 1. Roster with 2D SVG Face Portraits */}
             <div>
-              <h2 className="text-xs font-bold uppercase tracking-wider text-[#E6C987]">
+              <h2 className="font-mono text-[10px] font-black uppercase tracking-[0.2em] text-[#E6C987]">
                 Character Roster (4 Skins)
               </h2>
               <div className="mt-2 grid grid-cols-1 gap-1.5">
                 <button
                   type="button"
+                  aria-pressed={focusSkin === "ALL"}
                   onClick={() => handleSelectFocus("ALL")}
                   className={[
-                    "flex items-center justify-between rounded-xl border px-3 py-2 text-xs font-bold transition",
+                    "flex items-center justify-between rounded-lg border px-3 py-2 text-xs font-bold transition",
                     focusSkin === "ALL"
-                      ? "border-[#E6C987] bg-[#C49A52]/25 text-white"
-                      : "border-white/10 bg-black/30 text-neutral-300 hover:border-white/25"
+                      ? "border-[#E6C987]/80 border-l-2 border-l-[#E6C987] bg-[#C49A52]/20 text-white"
+                      : "border-white/10 bg-white/[0.03] text-neutral-300 hover:border-white/25"
                   ].join(" ")}
                 >
                   <span>Side-by-Side Lineup (All 4)</span>
@@ -427,58 +519,102 @@ export function CharacterShowroom() {
                       <button
                         key={skinId}
                         type="button"
+                        aria-pressed={active}
                         onClick={() => handleSelectFocus(skinId)}
                         className={[
-                          "flex items-center gap-2 rounded-xl border px-2.5 py-2 text-left transition",
+                          "flex items-center gap-2 rounded-lg border p-1.5 text-left transition",
                           active
-                            ? "border-[#E6C987] bg-[#C49A52]/25 text-white"
-                            : "border-white/10 bg-black/30 text-neutral-300 hover:border-white/25"
+                            ? "border-[#E6C987]/85 border-l-2 border-l-[#E6C987] bg-[#C49A52]/18 text-white"
+                            : "border-white/10 bg-white/[0.03] text-neutral-300 hover:border-white/25"
                         ].join(" ")}
                       >
                         <span
-                          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border text-xs font-black"
-                          style={{
-                            backgroundColor: skin.swatchPrimary,
-                            borderColor: skin.swatchAccent,
-                            color: skin.swatchAccent
-                          }}
+                          className={[
+                            "h-10 w-10 shrink-0 overflow-hidden rounded-md border",
+                            active ? "border-[#E6C987]/80" : "border-white/15"
+                          ].join(" ")}
                         >
-                          {skin.badgeGlyph}
+                          <CharacterFacePortrait
+                            skinId={skinId}
+                            variant="bust"
+                            accentColor={accentColor}
+                            idPrefix={`showroom-${skinId}`}
+                          />
                         </span>
                         <div className="min-w-0 leading-tight">
-                          <p className="truncate text-[11px] font-bold text-white">
+                          <p className="truncate text-[10.5px] font-bold text-white">
                             {skin.name}
                           </p>
-                          <p className="truncate text-[9px] text-neutral-400">
-                            {skin.vibe}
+                          <p className="mt-0.5 truncate font-mono text-[8.5px] uppercase tracking-wider text-[#E6C987]/80">
+                            {skin.roleTag}
                           </p>
                         </div>
                       </button>
                     );
                   })}
                 </div>
+
+                {/* Focused 2D vs 3D Match Card */}
+                {focusedSkinMeta && (
+                  <div className="mt-1 flex items-center gap-3 rounded-lg border border-white/10 bg-white/[0.03] p-2.5">
+                    <span className="h-14 w-14 shrink-0 overflow-hidden rounded-lg border border-[#E6C987]/65 shadow-md">
+                      <CharacterFacePortrait
+                        skinId={focusedSkinMeta.id}
+                        variant="bust"
+                        accentColor={accentColor}
+                        idPrefix={`focus-${focusedSkinMeta.id}`}
+                      />
+                    </span>
+                    <div className="min-w-0 leading-snug">
+                      <p className="font-serif text-sm font-black text-white">
+                        {focusedSkinMeta.name}
+                      </p>
+                      <p className="text-[10.5px] text-neutral-400">
+                        {focusedSkinMeta.vibe}
+                      </p>
+                      <div className="mt-1.5 flex items-center gap-1.5">
+                        <span
+                          className="h-3 w-3 rounded-sm border border-white/25"
+                          style={{ backgroundColor: focusedSkinMeta.swatchPrimary }}
+                          title={`Primary ${focusedSkinMeta.swatchPrimary}`}
+                        />
+                        <span
+                          className="h-3 w-3 rounded-sm border border-white/25"
+                          style={{ backgroundColor: focusedSkinMeta.swatchAccent }}
+                          title={`Accent ${focusedSkinMeta.swatchAccent}`}
+                        />
+                        {focusedSkinMeta.reactiveAccent && (
+                          <span className="rounded border border-sky-400/40 bg-sky-500/15 px-1.5 py-0.5 font-mono text-[8.5px] font-bold uppercase text-sky-300">
+                            Reactive Visor
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
 
             {/* 2. Animation Contract Tester */}
             <div className="border-t border-white/10 pt-3.5">
               <div className="flex items-center justify-between">
-                <h2 className="text-xs font-bold uppercase tracking-wider text-[#E6C987]">
-                  Animation Contract (10 States)
+                <h2 className="font-mono text-[10px] font-black uppercase tracking-[0.2em] text-[#E6C987]">
+                  Animation States (10)
                 </h2>
-                <RotateCw className="h-3.5 w-3.5 text-neutral-400" />
+                <RotateCw className="h-3.5 w-3.5 text-neutral-500" />
               </div>
               <div className="mt-2 grid grid-cols-2 gap-1.5">
                 {CHARACTER_ANIMATION_STATES.map((stateName) => (
                   <button
                     key={stateName}
                     type="button"
+                    aria-pressed={animState === stateName}
                     onClick={() => setAnimState(stateName)}
                     className={[
-                      "rounded-lg border px-2.5 py-1.5 font-mono text-[11px] font-semibold transition",
+                      "rounded-md border px-2.5 py-1.5 font-mono text-[10.5px] font-bold transition",
                       animState === stateName
                         ? "border-[#E6C987] bg-[#C49A52] text-neutral-950"
-                        : "border-white/10 bg-black/35 text-neutral-300 hover:bg-black/60"
+                        : "border-white/10 bg-white/[0.03] text-neutral-300 hover:border-white/25"
                     ].join(" ")}
                   >
                     {stateName}
@@ -488,10 +624,10 @@ export function CharacterShowroom() {
             </div>
 
             {/* 3. Reactive Visor Suit Tint + Accessibility */}
-            <div className="flex flex-col gap-2.5 border-t border-white/10 pt-3.5">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-bold uppercase tracking-wider text-[#E6C987]">
-                  Reactive Accent Tint
+            <div className="flex flex-col gap-2 border-t border-white/10 pt-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-mono text-[10px] font-black uppercase tracking-[0.18em] text-[#E6C987]">
+                  Visor Suit Tint
                 </span>
                 <div className="flex gap-1">
                   {SUITS.map((suit) => {
@@ -500,12 +636,14 @@ export function CharacterShowroom() {
                       <button
                         key={suit}
                         type="button"
+                        aria-pressed={activeSuit === suit}
+                        aria-label={`Tint visor to ${theme.label}`}
                         onClick={() => setActiveSuit(suit)}
                         className={[
-                          "rounded-md border px-2 py-1 text-xs font-bold",
+                          "rounded border px-2 py-1 text-xs font-bold transition",
                           activeSuit === suit
                             ? "border-[#E6C987] bg-white/15"
-                            : "border-white/10 bg-black/35"
+                            : "border-white/10 bg-white/[0.03] hover:border-white/25"
                         ].join(" ")}
                         style={{ color: theme.accent }}
                       >
@@ -518,22 +656,25 @@ export function CharacterShowroom() {
 
               <button
                 type="button"
-                onClick={() => setReducedMotion((m) => !m)}
-                className="flex items-center justify-between rounded-xl border border-white/10 bg-black/30 px-3 py-2 text-xs text-neutral-200 hover:bg-black/50"
+                aria-pressed={reducedMotion}
+                onClick={() => setReducedMotionOverride(!reducedMotion)}
+                className="flex items-center justify-between rounded-lg border border-white/10 bg-white/[0.03] px-3 py-2 text-xs text-neutral-200 transition hover:border-white/25"
               >
                 <span className="inline-flex items-center gap-1.5">
                   <Sparkles className="h-3.5 w-3.5 text-[#E6C987]" />
                   Reduced Motion
                 </span>
-                <span className="font-mono text-[#E6C987]">
+                <span className="font-mono text-[10.5px] font-bold text-[#E6C987]">
                   {reducedMotion ? "ON" : "OFF"}
                 </span>
               </button>
             </div>
 
             {/* 4. Anchor Color Legend */}
-            <div className="mt-auto rounded-xl border border-white/10 bg-black/30 p-3 text-[11px] leading-relaxed text-neutral-300">
-              <p className="font-bold text-[#E6C987]">Anchor Gizmo Legend</p>
+            <div className="mt-auto rounded-lg border border-white/10 bg-white/[0.02] p-3 text-[11px] leading-relaxed text-neutral-300">
+              <p className="font-mono text-[9.5px] font-black uppercase tracking-[0.18em] text-[#E6C987]">
+                Anchor Gizmo Legend
+              </p>
               <div className="mt-1.5 grid grid-cols-2 gap-1.5 font-mono text-[10px]">
                 <span className="text-emerald-400">● CardFanAnchor</span>
                 <span className="text-rose-400">● ReactionAnchor</span>

@@ -258,6 +258,7 @@ export function OnlineKadiArena({
   const roundStartedAtRef = useRef<number>(0);
   const prevIsLocalTurnRef = useRef<boolean>(false);
   const lastDrawTapRef = useRef<number>(0);
+  const resumeGuardUntilRef = useRef<number>(0);
 
   const use3DRenderer = webglAvailable && prefs.renderMode === "3D";
   const publicView = publicSync.publicView as unknown as PublicGameView;
@@ -287,11 +288,9 @@ export function OnlineKadiArena({
     onNotice: handleOrientationNotice
   });
 
-  const handleToggleFullscreen = useCallback(() => {
-    if (orientation.fullscreenMode === "ios-guide") {
-      setShowSettings(false);
-    }
-    void orientation.toggleFullscreen();
+  const handleOpenInstallGuide = useCallback(() => {
+    setShowSettings(false);
+    orientation.openIosFullscreenGuide();
   }, [orientation]);
 
   const selectedCardIds = useMemo(() => {
@@ -306,8 +305,18 @@ export function OnlineKadiArena({
   useEffect(() => {
     roundStartedAtRef.current = performance.now();
     warmCardHttpCache();
+
+    // Prevent accidental card play/draw on the first tap right after returning from WhatsApp/calls
+    const handleVisibility = () => {
+      if (document.visibilityState === "visible") {
+        resumeGuardUntilRef.current = performance.now() + 350;
+      }
+    };
+    document.addEventListener("visibilitychange", handleVisibility);
+
     const timers = reactionTimersRef.current;
     return () => {
+      document.removeEventListener("visibilitychange", handleVisibility);
       for (const id of timers) {
         window.clearTimeout(id);
       }
@@ -683,6 +692,8 @@ export function OnlineKadiArena({
   };
 
   const handlePlaySelected = useCallback(() => {
+    const now = performance.now();
+    if (now < resumeGuardUntilRef.current) return;
     if (!isLocalTurn || canLocalChooseSuit || selectedCardIds.length === 0) return;
     audioDirector.unlock();
     onPlayCards(
@@ -699,8 +710,9 @@ export function OnlineKadiArena({
   ]);
 
   const handleDrawCard = useCallback(() => {
-    if (!isLocalTurn || canLocalChooseSuit) return;
     const now = performance.now();
+    if (now < resumeGuardUntilRef.current) return;
+    if (!isLocalTurn || canLocalChooseSuit) return;
     if (now - lastDrawTapRef.current < 260) return;
     lastDrawTapRef.current = now;
     audioDirector.unlock();
@@ -794,7 +806,7 @@ export function OnlineKadiArena({
   return (
     <div
       ref={arenaRootRef}
-      className="fixed inset-0 flex h-full w-full flex-col overflow-hidden bg-[#06080D] text-[#E8E0D1] select-none"
+      className="fixed inset-x-0 top-[var(--arena-top,0px)] flex h-[var(--arena-vh,100dvh)] w-full flex-col overflow-hidden bg-[#06080D] text-[#E8E0D1] select-none"
     >
       <ArenaStageLayer
         use3DRenderer={use3DRenderer}
@@ -866,7 +878,7 @@ export function OnlineKadiArena({
         </div>
       )}
 
-      {/* Minimalist Top HUD (Top-Left Squad Roster + Top-Right Stopwatch & Custom Controls) */}
+      {/* Minimalist Top HUD (Top-Left Squad Roster + Top-Right Stopwatch & Feature-Detected Controls) */}
       <ArenaTopHud
         players={rotatedPlayers}
         localPlayerId={localPlayerId}
@@ -876,8 +888,10 @@ export function OnlineKadiArena({
         visualActivePlayerId={publicView.currentPlayerId}
         isIntroPlaying={false}
         settingsOpen={showSettings}
-        isFullscreen={orientation.isFullscreen}
-        canFullscreen={orientation.canFullscreen}
+        displayMode={orientation.displayMode}
+        canRequestFullscreen={orientation.canRequestFullscreen}
+        shouldOfferInstallGuide={orientation.shouldOfferInstallGuide}
+        canRequestOrientationLock={orientation.canRequestOrientationLock}
         showActivityFeed={prefs.showActivityFeed}
         turnDeadline={turnDeadline}
         serverClockOffsetMs={serverClockOffsetMs}
@@ -909,7 +923,8 @@ export function OnlineKadiArena({
           updatePrefs({ showActivityFeed: !prefs.showActivityFeed })
         }
         onToggleOrientation={() => void orientation.toggleOrientation()}
-        onToggleFullscreen={handleToggleFullscreen}
+        onToggleFullscreen={() => void orientation.toggleFullscreen()}
+        onOpenInstallGuide={handleOpenInstallGuide}
         onToggleSettings={() => setShowSettings((prev) => !prev)}
         onLeaveRoom={() => {
           setShowSettings(false);
@@ -929,8 +944,8 @@ export function OnlineKadiArena({
         use3DRenderer={use3DRenderer}
         inspectCamera={inspectCamera}
         showDirectionDebug={showDirectionDebug}
-        isFullscreen={orientation.isFullscreen}
-        canFullscreen={orientation.canFullscreen}
+        isFullscreen={orientation.isFullscreenElement}
+        canFullscreen={orientation.canRequestFullscreen}
         onClose={() => setShowSettings(false)}
         onOpenRules={() => setShowRulesModal(true)}
         onRematch={
@@ -942,10 +957,12 @@ export function OnlineKadiArena({
         onSelectSkin={handleSelectSkinOnline}
         onToggleInspectCamera={() => setInspectCamera((v) => !v)}
         onToggleDirectionDebug={() => setShowDirectionDebug((d) => !d)}
-        onChangeOrientation={(mode) =>
-          void orientation.applyOrientationPreference(mode)
+        onChangeOrientation={
+          orientation.canRequestOrientationLock
+            ? (mode) => void orientation.applyOrientationPreference(mode)
+            : undefined
         }
-        onToggleFullscreen={handleToggleFullscreen}
+        onToggleFullscreen={() => void orientation.toggleFullscreen()}
       />
 
       {/* Open Center Stage (Unobstructed Table View + Twitch-Style Bottom-Left Feed) */}
@@ -1152,17 +1169,17 @@ export function OnlineKadiArena({
               animate={{ scale: 1, y: 0 }}
               exit={prefs.reducedMotion ? undefined : { scale: 0.96, y: 8 }}
               onClick={(e) => e.stopPropagation()}
-              className="flex w-full max-w-sm flex-col gap-4 rounded-2xl border border-rose-500/45 bg-gradient-to-b from-[#161B23] to-[#0B0E14] p-6 text-center text-xs shadow-2xl"
+              className="flex w-full max-w-sm flex-col gap-4 rounded-xl border border-rose-500/45 bg-gradient-to-b from-[#161B23] to-[#0B0E14] p-6 text-center text-xs shadow-2xl"
             >
-              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl border border-rose-400/45 bg-rose-500/15 text-rose-300">
+              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-lg border border-rose-400/45 bg-rose-500/15 text-rose-300">
                 <KadiExitIcon className="h-6 w-6" />
               </div>
 
               <div>
-                <p className="text-[10px] font-extrabold uppercase tracking-[0.22em] text-rose-300">
+                <p className="font-mono text-[10px] font-extrabold uppercase tracking-[0.22em] text-rose-300">
                   TABLE {lobbyState.inviteCode}
                 </p>
-                <h2 className="mt-1 text-lg font-black text-white">
+                <h2 className="mt-1 font-serif text-lg font-black text-white">
                   Leave Online Match?
                 </h2>
                 <p className="mt-1.5 text-neutral-400">
@@ -1184,7 +1201,7 @@ export function OnlineKadiArena({
                       setShowExitConfirm(false);
                       onStepAwayRoom();
                     }}
-                    className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-emerald-400/50 bg-emerald-500/20 py-2.5 font-bold text-emerald-200 transition hover:bg-emerald-500/30"
+                    className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-emerald-400/50 bg-emerald-500/20 py-2.5 font-bold text-emerald-200 transition hover:bg-emerald-500/30"
                   >
                     <PauseCircle className="h-4 w-4" />
                     Step Away (Hold Seat 60s)
@@ -1197,7 +1214,7 @@ export function OnlineKadiArena({
                     setShowExitConfirm(false);
                     onLeaveRoom();
                   }}
-                  className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-rose-500/55 bg-rose-600/80 py-2.5 font-black text-white transition hover:bg-rose-500"
+                  className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-rose-500/55 bg-rose-600/80 py-2.5 font-black text-white transition hover:bg-rose-500"
                 >
                   <KadiExitIcon className="h-4 w-4" />
                   Leave Table Permanently
@@ -1206,7 +1223,7 @@ export function OnlineKadiArena({
                 <button
                   type="button"
                   onClick={() => setShowExitConfirm(false)}
-                  className="w-full rounded-xl border border-white/15 bg-black/45 py-2.5 font-bold text-neutral-200 transition hover:border-[#E6C987] hover:text-white"
+                  className="w-full rounded-lg border border-white/15 bg-black/45 py-2.5 font-bold text-neutral-200 transition hover:border-[#E6C987] hover:text-white"
                 >
                   Stay at Table
                 </button>
@@ -1246,6 +1263,7 @@ export function OnlineKadiArena({
       <IOSFullscreenModal
         open={orientation.showIosFullscreenGuide}
         reducedMotion={prefs.reducedMotion}
+        iosBrowser={orientation.iosBrowser}
         inviteCode={lobbyState.inviteCode}
         onClose={orientation.closeIosFullscreenGuide}
       />

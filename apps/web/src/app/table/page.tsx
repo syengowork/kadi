@@ -1,19 +1,12 @@
-"use client";
+import type { Metadata } from "next";
+import { TablePageClient } from "./TablePageClient";
 
-import dynamic from "next/dynamic";
-
-const KadiArena = dynamic(
-  () => import("@/components/table/KadiArena").then((mod) => mod.KadiArena),
-  {
-    ssr: false,
-    loading: () => (
-      <main className="flex min-h-dvh items-center justify-center bg-[#06080D] text-xs font-semibold tracking-[0.22em] text-[#E6C987]">
-        ENTERING NAIROBI CARD ARENA...
-      </main>
-    )
-  }
-);
+export const metadata: Metadata = {
+  title: "Solo Arena",
+  description:
+    "Configure seats, rulesets, and character skins to play Kenyan Kadi solo against AI in the Nairobi Monarch arena."
+};
 
 export default function TablePage() {
-  return <KadiArena />;
+  return <TablePageClient />;
 }

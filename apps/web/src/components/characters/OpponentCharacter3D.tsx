@@ -91,6 +91,7 @@ export function OpponentCharacter3D({
     rightWrist: null
   });
   const accentMatRef = useRef<THREE.MeshStandardMaterial | null>(null);
+  const haloMatRef = useRef<THREE.MeshBasicMaterial | null>(null);
   const targetAccentRef = useRef<THREE.Color>(new THREE.Color("#38BDF8"));
   const browsRestYRef = useRef<number>(0.0548);
 
@@ -149,7 +150,7 @@ export function OpponentCharacter3D({
 
   const skinMeta = CHARACTER_SKINS[skinId];
 
-  // Bind articulated pivots, dynamic reactive accent material, and dispose cloned materials on unmount
+  // Bind articulated pivots, swap in reactive accent material (disposing replaced clone), and clean up on unmount
   useEffect(() => {
     const nextRig: CharacterRigRefs = {
       torso: null,
@@ -163,17 +164,16 @@ export function OpponentCharacter3D({
       rightWrist: null
     };
 
-    let dynamicAccentMat: THREE.MeshStandardMaterial | null = null;
-    if (skinMeta.reactiveAccent) {
-      dynamicAccentMat = new THREE.MeshStandardMaterial({
-        color: new THREE.Color("#38BDF8"),
-        emissive: new THREE.Color("#38BDF8"),
-        emissiveIntensity: 1.5,
-        toneMapped: false,
-        roughness: 0.2,
-        metalness: 0.65
-      });
-    }
+    const dynamicAccentMat = skinMeta.reactiveAccent
+      ? new THREE.MeshStandardMaterial({
+          color: new THREE.Color("#38BDF8"),
+          emissive: new THREE.Color("#38BDF8"),
+          emissiveIntensity: 1.5,
+          toneMapped: false,
+          roughness: 0.2,
+          metalness: 0.65
+        })
+      : null;
 
     skinRoot.traverse((child) => {
       if (child.name.endsWith("__TorsoPivot")) nextRig.torso = child;
@@ -193,8 +193,17 @@ export function OpponentCharacter3D({
         child.name.endsWith("__Accent")
       ) {
         if (Array.isArray(child.material)) {
-          child.material[0] = dynamicAccentMat;
+          const previous = child.material[0];
+          if (previous && previous !== dynamicAccentMat) {
+            previous.dispose();
+          }
+          if (child.material.length > 0) {
+            child.material[0] = dynamicAccentMat;
+          }
         } else {
+          if (child.material !== dynamicAccentMat) {
+            child.material.dispose();
+          }
           child.material = dynamicAccentMat;
         }
       }
@@ -205,25 +214,31 @@ export function OpponentCharacter3D({
 
     return () => {
       accentMatRef.current = null;
-      dynamicAccentMat?.dispose();
+      const disposed = new Set<THREE.Material>();
       skinRoot.traverse((child) => {
         if (child instanceof THREE.Mesh) {
-          const mats = Array.isArray(child.material) ? child.material : [child.material];
+          const mats = Array.isArray(child.material)
+            ? child.material
+            : [child.material];
           for (const mat of mats) {
-            if (mat !== dynamicAccentMat) {
+            if (mat !== dynamicAccentMat && !disposed.has(mat)) {
+              disposed.add(mat);
               mat.dispose();
             }
           }
         }
       });
+      dynamicAccentMat?.dispose();
     };
   }, [skinRoot, skinMeta.reactiveAccent]);
 
-  // Toggle wireframe inspection safely inside an effect
+  // Toggle wireframe inspection cleanly after pivot/material binding
   useEffect(() => {
     skinRoot.traverse((child) => {
       if (child instanceof THREE.Mesh) {
-        const mats = Array.isArray(child.material) ? child.material : [child.material];
+        const mats = Array.isArray(child.material)
+          ? child.material
+          : [child.material];
         for (const mat of mats) {
           if ("wireframe" in mat) {
             (mat as THREE.MeshStandardMaterial).wireframe = wireframe;
@@ -237,28 +252,9 @@ export function OpponentCharacter3D({
     const rig = rigRef.current;
     const clamped = Math.min(delta, 0.05);
     const t = state.clock.elapsedTime + idlePhase;
+    const lerpRate = reducedMotion ? 1 : 1 - Math.exp(-12 * clamped);
 
-    if (accentMatRef.current) {
-      targetAccentRef.current.set(
-        hasDeclaredKadi || overrideState === "KADI" || overrideState === "VICTORY"
-          ? "#F5C451"
-          : overrideState === "BOMBED"
-            ? "#FF3B6B"
-            : accentColor
-      );
-      accentMatRef.current.color.lerp(targetAccentRef.current, clamped * 6);
-      accentMatRef.current.emissive.lerp(targetAccentRef.current, clamped * 6);
-      accentMatRef.current.emissiveIntensity =
-        isActiveTurn || overrideState === "YOUR_TURN" || overrideState === "KADI"
-          ? 1.9
-          : 1.3;
-    }
-
-    if (!rig.torso || !rig.head || !rig.leftArm || !rig.rightArm) {
-      return;
-    }
-
-    // Resolve active animation state
+    // Resolve active animation state first so visor tints react to live gameplay cues too
     let mode: CharacterAnimationState = overrideState ?? "IDLE";
     let cueProgress: number | null = null;
 
@@ -285,10 +281,53 @@ export function OpponentCharacter3D({
       }
     }
 
+    if (accentMatRef.current) {
+      const isGoldenAccent =
+        overrideState === undefined
+          ? hasDeclaredKadi || mode === "KADI" || mode === "VICTORY"
+          : mode === "KADI" || mode === "VICTORY";
+      const isBombAccent = mode === "BOMBED";
+
+      targetAccentRef.current.set(
+        isGoldenAccent ? "#F5C451" : isBombAccent ? "#FF3B6B" : accentColor
+      );
+
+      if (reducedMotion) {
+        accentMatRef.current.color.copy(targetAccentRef.current);
+        accentMatRef.current.emissive.copy(targetAccentRef.current);
+      } else {
+        const colorStep = 1 - Math.exp(-7 * clamped);
+        accentMatRef.current.color.lerp(targetAccentRef.current, colorStep);
+        accentMatRef.current.emissive.lerp(targetAccentRef.current, colorStep);
+      }
+
+      const targetIntensity =
+        mode === "BOMBED"
+          ? 2.2
+          : mode === "YOUR_TURN" || mode === "KADI" || mode === "VICTORY"
+            ? 1.9
+            : 1.3;
+      accentMatRef.current.emissiveIntensity +=
+        (targetIntensity - accentMatRef.current.emissiveIntensity) * lerpRate;
+    }
+
+    if (haloMatRef.current) {
+      const baseOpacity =
+        isWinner || overrideState === "VICTORY" ? 0.92 : 0.68;
+      haloMatRef.current.opacity = reducedMotion
+        ? baseOpacity
+        : baseOpacity + Math.sin(t * 3.4) * 0.14;
+    }
+
+    if (!rig.torso || !rig.head || !rig.leftArm || !rig.rightArm) {
+      return;
+    }
+
     // Target pose variables
     let torsoY = 0;
     let torsoPitch = 0.03;
     let torsoYaw = 0;
+    let torsoRoll = 0;
     let headPitch = 0.04;
     let headYaw = 0;
     let browsOffsetY = 0;
@@ -321,6 +360,7 @@ export function OpponentCharacter3D({
 
         case "THINKING":
           torsoPitch = 0.08;
+          torsoRoll = Math.sin(t * 0.9) * 0.045;
           headPitch = 0.06 + Math.sin(t * 1.4) * 0.05;
           headYaw = Math.sin(t * 1.7) * 0.24;
           browsOffsetY = 0.0024;
@@ -346,6 +386,7 @@ export function OpponentCharacter3D({
 
         case "BOMBED":
           torsoPitch = -bell * 0.32;
+          torsoRoll = Math.sin(loopP * Math.PI * 6) * (1 - loopP * 0.6) * 0.07;
           headYaw = Math.sin(loopP * Math.PI * 5) * (1 - loopP * 0.7) * 0.36;
           browsOffsetY = 0.0038 * bell;
           leftArmPitch = -bell * 0.38;
@@ -366,6 +407,7 @@ export function OpponentCharacter3D({
 
         case "VICTORY":
           torsoY += Math.abs(Math.sin(t * 5.2)) * 0.015;
+          torsoRoll = Math.sin(t * 5.2) * 0.055;
           headPitch = -0.1;
           browsOffsetY = 0.0035;
           leftArmPitch = -0.62 - Math.sin(t * 5.8) * 0.18;
@@ -396,10 +438,10 @@ export function OpponentCharacter3D({
       headPitch = 0.12;
     }
 
-    const lerpRate = reducedMotion ? 1 : 1 - Math.exp(-12 * clamped);
     rig.torso.position.y += (torsoY - rig.torso.position.y) * lerpRate;
     rig.torso.rotation.x += (torsoPitch - rig.torso.rotation.x) * lerpRate;
     rig.torso.rotation.y += (torsoYaw - rig.torso.rotation.y) * lerpRate;
+    rig.torso.rotation.z += (torsoRoll - rig.torso.rotation.z) * lerpRate;
 
     rig.head.rotation.x += (headPitch - rig.head.rotation.x) * lerpRate;
     rig.head.rotation.y += (headYaw - rig.head.rotation.y) * lerpRate;
@@ -439,11 +481,13 @@ export function OpponentCharacter3D({
       {/* Golden Niko Kadi / Victory Halo */}
       {showGoldHalo && (
         <mesh position={[0, 0.222, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-          <ringGeometry args={[0.028, 0.036, 28]} />
+          <ringGeometry args={[0.028, 0.036, 32]} />
           <meshBasicMaterial
+            ref={haloMatRef}
             color="#F5C451"
+            side={THREE.DoubleSide}
             transparent
-            opacity={isWinner || overrideState === "VICTORY" ? 0.95 : 0.72}
+            opacity={isWinner || overrideState === "VICTORY" ? 0.92 : 0.68}
             blending={THREE.AdditiveBlending}
             depthWrite={false}
             toneMapped={false}
