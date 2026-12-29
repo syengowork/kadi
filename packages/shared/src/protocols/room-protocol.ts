@@ -35,11 +35,16 @@ export const InviteCodeSchema = z
   .toUpperCase()
   .regex(/^[A-HJ-NP-Z2-9]{6}$/, "Invite code must be 6 valid characters.");
 
-export const CHARACTER_SKIN_IDS = [
+export const BOT_CHARACTER_SKIN_IDS = [
   "nairobi_gold",
   "kitenge_crown",
   "westlands_neon",
   "savanna_brass"
+] as const;
+
+export const CHARACTER_SKIN_IDS = [
+  ...BOT_CHARACTER_SKIN_IDS,
+  "custom_signature"
 ] as const;
 export const CharacterSkinIdSchema = z.enum(CHARACTER_SKIN_IDS);
 export type SharedCharacterSkinId = z.infer<typeof CharacterSkinIdSchema>;

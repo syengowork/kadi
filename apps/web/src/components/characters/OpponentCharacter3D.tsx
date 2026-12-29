@@ -63,6 +63,7 @@ export interface OpponentCharacter3DProps {
  * Reusable low-poly Nairobi Lounge 3D character driven by Blender's shared
  * articulated hierarchy (`TorsoPivot`, `HeadPivot`, `EyebrowsPivot`,
  * `Left/RightArmPivot -> ElbowPivot -> WristPivot`) and standardized anchors.
+ * Supports both shared multi-skin GLBs and standalone per-skin GLBs (e.g. `custom_signature`).
  */
 export function OpponentCharacter3D({
   skinId,
@@ -77,7 +78,8 @@ export function OpponentCharacter3D({
   showAnchors = false,
   reducedMotion
 }: OpponentCharacter3DProps) {
-  const gltf = useGLTF(CHARACTER_MODELS_URL);
+  const skinMeta = CHARACTER_SKINS[skinId];
+  const gltf = useGLTF(skinMeta.modelUrl);
 
   const rigRef = useRef<CharacterRigRefs>({
     torso: null,
@@ -94,6 +96,7 @@ export function OpponentCharacter3D({
   const haloMatRef = useRef<THREE.MeshBasicMaterial | null>(null);
   const targetAccentRef = useRef<THREE.Color>(new THREE.Color("#38BDF8"));
   const browsRestYRef = useRef<number>(0.0548);
+  const wireframeRef = useRef<boolean>(wireframe);
 
   const idlePhase = useMemo(() => {
     let sum = 0;
@@ -103,7 +106,7 @@ export function OpponentCharacter3D({
     return (sum % 13) * 0.7;
   }, [skinId]);
 
-  const { skinRoot, anchorMarkers } = useMemo(() => {
+  const { skinRoot, baseMaterials, anchorMarkers } = useMemo(() => {
     const targetName = `Skin_${skinId}`;
     let found: THREE.Object3D | null = null;
     gltf.scene.traverse((child) => {
@@ -112,23 +115,28 @@ export function OpponentCharacter3D({
       }
     });
 
+    // Standalone single-skin GLBs fall back cleanly to the scene root if renamed on re-export
+    if (found === null && skinMeta.modelUrl !== CHARACTER_MODELS_URL) {
+      found = gltf.scene;
+    }
+
     if (found === null) {
-      return { skinRoot: new THREE.Group(), anchorMarkers: [] as AnchorMarker[] };
+      return {
+        skinRoot: new THREE.Group(),
+        baseMaterials: new Map<THREE.Mesh, THREE.Material | THREE.Material[]>(),
+        anchorMarkers: [] as AnchorMarker[]
+      };
     }
 
     const clone = (found as THREE.Object3D).clone(true);
+    const originals = new Map<THREE.Mesh, THREE.Material | THREE.Material[]>();
     const markers: AnchorMarker[] = [];
 
     clone.traverse((child) => {
       if (child instanceof THREE.Mesh) {
         child.castShadow = true;
         child.receiveShadow = true;
-        // Clone materials per instance so wireframe toggles & tints stay isolated
-        if (Array.isArray(child.material)) {
-          child.material = child.material.map((m) => m.clone());
-        } else {
-          child.material = child.material.clone();
-        }
+        originals.set(child, child.material);
       } else if (child.name.endsWith("Anchor")) {
         const color = child.name.endsWith("__CardFanAnchor")
           ? "#1AD196"
@@ -145,12 +153,10 @@ export function OpponentCharacter3D({
       }
     });
 
-    return { skinRoot: clone, anchorMarkers: markers };
-  }, [gltf.scene, skinId]);
+    return { skinRoot: clone, baseMaterials: originals, anchorMarkers: markers };
+  }, [gltf.scene, skinId, skinMeta.modelUrl]);
 
-  const skinMeta = CHARACTER_SKINS[skinId];
-
-  // Bind articulated pivots, swap in reactive accent material (disposing replaced clone), and clean up on unmount
+  // Bind pivots and clone per-instance materials safely inside useEffect (React StrictMode safe)
   useEffect(() => {
     const nextRig: CharacterRigRefs = {
       torso: null,
@@ -164,6 +170,7 @@ export function OpponentCharacter3D({
       rightWrist: null
     };
 
+    const ownedMaterials = new Set<THREE.Material>();
     const dynamicAccentMat = skinMeta.reactiveAccent
       ? new THREE.MeshStandardMaterial({
           color: new THREE.Color("#38BDF8"),
@@ -171,9 +178,23 @@ export function OpponentCharacter3D({
           emissiveIntensity: 1.5,
           toneMapped: false,
           roughness: 0.2,
-          metalness: 0.65
+          metalness: 0.65,
+          wireframe: wireframeRef.current
         })
       : null;
+
+    if (dynamicAccentMat !== null) {
+      ownedMaterials.add(dynamicAccentMat);
+    }
+
+    const cloneMaterialWithWireframe = (mat: THREE.Material): THREE.Material => {
+      const cloned = mat.clone();
+      if ("wireframe" in cloned) {
+        (cloned as THREE.MeshStandardMaterial).wireframe = wireframeRef.current;
+      }
+      ownedMaterials.add(cloned);
+      return cloned;
+    };
 
     skinRoot.traverse((child) => {
       if (child.name.endsWith("__TorsoPivot")) nextRig.torso = child;
@@ -187,24 +208,22 @@ export function OpponentCharacter3D({
       else if (child.name.endsWith("__RightArmPivot")) nextRig.rightArm = child;
       else if (child.name.endsWith("__RightElbowPivot")) nextRig.rightElbow = child;
       else if (child.name.endsWith("__RightWristPivot")) nextRig.rightWrist = child;
-      else if (
-        dynamicAccentMat !== null &&
-        child instanceof THREE.Mesh &&
-        child.name.endsWith("__Accent")
-      ) {
-        if (Array.isArray(child.material)) {
-          const previous = child.material[0];
-          if (previous && previous !== dynamicAccentMat) {
-            previous.dispose();
-          }
-          if (child.material.length > 0) {
-            child.material[0] = dynamicAccentMat;
-          }
+
+      if (child instanceof THREE.Mesh) {
+        const origMat = baseMaterials.get(child) ?? child.material;
+        const isReactiveAccentMesh =
+          dynamicAccentMat !== null && child.name.endsWith("__Accent");
+
+        if (Array.isArray(origMat)) {
+          child.material = origMat.map((m, idx) =>
+            isReactiveAccentMesh && idx === 0
+              ? dynamicAccentMat
+              : cloneMaterialWithWireframe(m)
+          );
         } else {
-          if (child.material !== dynamicAccentMat) {
-            child.material.dispose();
-          }
-          child.material = dynamicAccentMat;
+          child.material = isReactiveAccentMesh
+            ? dynamicAccentMat
+            : cloneMaterialWithWireframe(origMat);
         }
       }
     });
@@ -214,26 +233,19 @@ export function OpponentCharacter3D({
 
     return () => {
       accentMatRef.current = null;
-      const disposed = new Set<THREE.Material>();
-      skinRoot.traverse((child) => {
-        if (child instanceof THREE.Mesh) {
-          const mats = Array.isArray(child.material)
-            ? child.material
-            : [child.material];
-          for (const mat of mats) {
-            if (mat !== dynamicAccentMat && !disposed.has(mat)) {
-              disposed.add(mat);
-              mat.dispose();
-            }
-          }
-        }
-      });
-      dynamicAccentMat?.dispose();
+      for (const [mesh, origMat] of baseMaterials) {
+        mesh.material = origMat;
+      }
+      for (const mat of ownedMaterials) {
+        mat.dispose();
+      }
+      ownedMaterials.clear();
     };
-  }, [skinRoot, skinMeta.reactiveAccent]);
+  }, [skinRoot, baseMaterials, skinMeta.reactiveAccent]);
 
-  // Toggle wireframe inspection cleanly after pivot/material binding
+  // Toggle wireframe inspection without recreating GPU materials
   useEffect(() => {
+    wireframeRef.current = wireframe;
     skinRoot.traverse((child) => {
       if (child instanceof THREE.Mesh) {
         const mats = Array.isArray(child.material)
@@ -323,7 +335,6 @@ export function OpponentCharacter3D({
       return;
     }
 
-    // Target pose variables
     let torsoY = 0;
     let torsoPitch = 0.03;
     let torsoYaw = 0;
@@ -343,7 +354,6 @@ export function OpponentCharacter3D({
     const bell = Math.sin(loopP * Math.PI);
 
     if (!reducedMotion) {
-      // Base calm idle breathing
       torsoY += Math.sin(t * 1.9) * 0.0024;
 
       switch (mode) {
@@ -510,4 +520,25 @@ export function OpponentCharacter3D({
   );
 }
 
-useGLTF.preload(CHARACTER_MODELS_URL);
+const preloadedModelUrls = new Set<string>();
+
+/** Explicitly preloads required character GLB(s) only once a 3D match begins. */
+export function preloadCharacterModels(
+  skinIds?: readonly CharacterSkinId[]
+): void {
+  const urls = new Set<string>([CHARACTER_MODELS_URL]);
+  if (skinIds) {
+    for (const id of skinIds) {
+      const meta = CHARACTER_SKINS[id];
+      if (meta) {
+        urls.add(meta.modelUrl);
+      }
+    }
+  }
+  for (const url of urls) {
+    if (!preloadedModelUrls.has(url)) {
+      preloadedModelUrls.add(url);
+      useGLTF.preload(url);
+    }
+  }
+}

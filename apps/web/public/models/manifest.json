@@ -1,12 +1,13 @@
 {
-  "generatedAt": "2026-12-24T19:31:28.481676+00:00",
+  "generatedAt": "2026-12-29T06:34:21.103906+00:00",
   "blenderVersion": "5.3.1",
   "characterTargetHeightMeters": 0.205,
   "characterSkins": [
     "nairobi_gold",
     "kitenge_crown",
     "westlands_neon",
-    "savanna_brass"
+    "savanna_brass",
+    "custom_signature"
   ],
   "assets": {
     "characters": {
@@ -22,6 +23,17 @@
         "Skin_westlands_neon"
       ],
       "sha256": "5c73217cb8fd6845"
+    },
+    "signature": {
+      "filename": "characters/custom_signature.glb",
+      "bytes": 92152,
+      "kb": 90.0,
+      "nodes": 27,
+      "meshes": 13,
+      "roots": [
+        "Skin_custom_signature"
+      ],
+      "sha256": "3277aee758b13727"
     }
   }
 }

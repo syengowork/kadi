@@ -13,7 +13,7 @@ import {
 } from "@kadi/game-engine";
 import {
   type ActionAckMessage,
-  CHARACTER_SKIN_IDS,
+  BOT_CHARACTER_SKIN_IDS,
   CLIENT_MESSAGE,
   type ClientPayloadMap,
   type CreateRoomOptions,
@@ -68,6 +68,7 @@ const BOT_NAMES = [
   "Eli (Bot)"
 ] as const;
 
+const BOT_SKIN_SET: ReadonlySet<string> = new Set<string>(BOT_CHARACTER_SKIN_IDS);
 const CONSENTED_CLOSE_CODE = 4000;
 const LEFT_PLAYER_AUTOPLAY_MS = 2_500;
 const BOT_THINK_DELAY_MS = 1_050;
@@ -281,6 +282,15 @@ export class KadiRoom extends Room<{ state: PublicGameSchema; metadata: RoomMeta
     seat.connectionStatus = "DISCONNECTED";
     if (this.gameState !== null) {
       this.gameState = updatePlayerConnection(this.gameState, playerId, false);
+    }
+
+    // Pause turn & bot clocks when zero humans are actively connected (e.g. phone call / app switch)
+    if (!this.hasAnyConnectedHuman()) {
+      this.clearTimers();
+      this.turnDeadline = null;
+    }
+
+    if (this.gameState !== null) {
       this.broadcastPublicSync();
     }
     this.broadcastLobbyState();
@@ -308,6 +318,9 @@ export class KadiRoom extends Room<{ state: PublicGameSchema; metadata: RoomMeta
   public override onDispose(): void {
     this.lifecycle = "CLOSED";
     this.clearTimers();
+    this.sessionToPlayerId.clear();
+    this.playerIdToClient.clear();
+    this.consentedLeaves.clear();
     inviteRegistry.unregister(this.roomId);
   }
 
@@ -316,43 +329,63 @@ export class KadiRoom extends Room<{ state: PublicGameSchema; metadata: RoomMeta
   // ---------------------------------------------------------------------------
   private registerMessageHandlers(): void {
     this.onMessage(CLIENT_MESSAGE.PLAY_CARDS, (client, raw) => {
-      this.handleGameplayMessage(client, CLIENT_MESSAGE.PLAY_CARDS, raw, (playerId, data) => ({
-        type: "PLAY_CARDS",
-        actionId: data.actionId,
-        expectedRevision: data.expectedRevision,
-        playerId,
-        cardIds: data.cardIds,
-        declareKadi: data.declareKadi
-      }));
+      this.handleGameplayMessage(
+        client,
+        CLIENT_MESSAGE.PLAY_CARDS,
+        raw,
+        (playerId, data) => ({
+          type: "PLAY_CARDS",
+          actionId: data.actionId,
+          expectedRevision: data.expectedRevision,
+          playerId,
+          cardIds: data.cardIds,
+          declareKadi: data.declareKadi
+        })
+      );
     });
 
     this.onMessage(CLIENT_MESSAGE.DRAW_CARD, (client, raw) => {
-      this.handleGameplayMessage(client, CLIENT_MESSAGE.DRAW_CARD, raw, (playerId, data) => ({
-        type: "DRAW_CARD",
-        actionId: data.actionId,
-        expectedRevision: data.expectedRevision,
-        playerId
-      }));
+      this.handleGameplayMessage(
+        client,
+        CLIENT_MESSAGE.DRAW_CARD,
+        raw,
+        (playerId, data) => ({
+          type: "DRAW_CARD",
+          actionId: data.actionId,
+          expectedRevision: data.expectedRevision,
+          playerId
+        })
+      );
     });
 
     this.onMessage(CLIENT_MESSAGE.CHOOSE_SUIT, (client, raw) => {
-      this.handleGameplayMessage(client, CLIENT_MESSAGE.CHOOSE_SUIT, raw, (playerId, data) => ({
-        type: "CHOOSE_SUIT",
-        actionId: data.actionId,
-        expectedRevision: data.expectedRevision,
-        playerId,
-        suit: data.suit,
-        rank: data.rank ?? null
-      }));
+      this.handleGameplayMessage(
+        client,
+        CLIENT_MESSAGE.CHOOSE_SUIT,
+        raw,
+        (playerId, data) => ({
+          type: "CHOOSE_SUIT",
+          actionId: data.actionId,
+          expectedRevision: data.expectedRevision,
+          playerId,
+          suit: data.suit,
+          rank: data.rank ?? null
+        })
+      );
     });
 
     this.onMessage(CLIENT_MESSAGE.DECLARE_KADI, (client, raw) => {
-      this.handleGameplayMessage(client, CLIENT_MESSAGE.DECLARE_KADI, raw, (playerId, data) => ({
-        type: "DECLARE_KADI",
-        actionId: data.actionId,
-        expectedRevision: data.expectedRevision,
-        playerId
-      }));
+      this.handleGameplayMessage(
+        client,
+        CLIENT_MESSAGE.DECLARE_KADI,
+        raw,
+        (playerId, data) => ({
+          type: "DECLARE_KADI",
+          actionId: data.actionId,
+          expectedRevision: data.expectedRevision,
+          playerId
+        })
+      );
     });
 
     this.onMessage(CLIENT_MESSAGE.UPDATE_PROFILE, (client, raw) => {
@@ -375,7 +408,7 @@ export class KadiRoom extends Room<{ state: PublicGameSchema; metadata: RoomMeta
       }
       if (parsed.data.skinId !== undefined) {
         seat.skinId = parsed.data.skinId;
-        if (this.lifecycle === "LOBBY") {
+        if (this.lifecycle === "LOBBY" || this.lifecycle === "ROUND_OVER") {
           this.dedupeBotSkinsAgainstHumans();
         }
       }
@@ -536,7 +569,7 @@ export class KadiRoom extends Room<{ state: PublicGameSchema; metadata: RoomMeta
   }
 
   // ---------------------------------------------------------------------------
-  // Live Lobby Bot Seat Reconciliation
+  // Live Lobby Bot Seat Reconciliation (Strictly Standard Bot Skins Only)
   // ---------------------------------------------------------------------------
   private findLastBotIndex(): number {
     for (let i = this.seats.length - 1; i >= 0; i -= 1) {
@@ -573,7 +606,7 @@ export class KadiRoom extends Room<{ state: PublicGameSchema; metadata: RoomMeta
       this.seats.splice(botIdx, 1);
     }
 
-    // Fill open spaces with distinct bot characters + skins
+    // Fill open spaces with distinct standard bot skins (never personal signature skins)
     let cursor = 0;
     while (this.seats.length < targetSeats) {
       const usedNames = new Set(this.seats.map((s) => s.nickname));
@@ -583,8 +616,10 @@ export class KadiRoom extends Room<{ state: PublicGameSchema; metadata: RoomMeta
         BOT_NAMES.find((name) => !usedNames.has(name)) ??
         `Bot #${this.seats.length + 1}`;
       const skin =
-        CHARACTER_SKIN_IDS.find((id) => !usedSkins.has(id)) ??
-        CHARACTER_SKIN_IDS[(this.seats.length + cursor) % CHARACTER_SKIN_IDS.length]!;
+        BOT_CHARACTER_SKIN_IDS.find((id) => !usedSkins.has(id)) ??
+        BOT_CHARACTER_SKIN_IDS[
+          (this.seats.length + cursor) % BOT_CHARACTER_SKIN_IDS.length
+        ]!;
 
       this.seats.push({
         playerId: generatePlayerId(),
@@ -605,22 +640,22 @@ export class KadiRoom extends Room<{ state: PublicGameSchema; metadata: RoomMeta
   }
 
   /**
-   * Reassigns any bot whose skin matches a human player's chosen skin whenever an
-   * unused skin is available, keeping table avatars visually distinct.
+   * Reassigns any bot whose skin collides with a human player (or falls outside the
+   * standard bot pool) whenever an unused standard skin is available.
    */
   private dedupeBotSkinsAgainstHumans(): void {
     const humanSkins = new Set(
       this.seats.filter((s) => !s.isBot).map((s) => s.skinId)
     );
-    const takenSkins = new Set(humanSkins);
+    const takenSkins = new Set<SharedCharacterSkinId>(humanSkins);
 
     for (const seat of this.seats) {
       if (!seat.isBot) continue;
-      if (takenSkins.has(seat.skinId)) {
-        const freeSkin = CHARACTER_SKIN_IDS.find((id) => !takenSkins.has(id));
-        if (freeSkin) {
-          seat.skinId = freeSkin;
-        }
+      if (!BOT_SKIN_SET.has(seat.skinId) || takenSkins.has(seat.skinId)) {
+        const freeSkin =
+          BOT_CHARACTER_SKIN_IDS.find((id) => !takenSkins.has(id)) ??
+          BOT_CHARACTER_SKIN_IDS[seat.seatIndex % BOT_CHARACTER_SKIN_IDS.length]!;
+        seat.skinId = freeSkin;
       }
       takenSkins.add(seat.skinId);
     }
@@ -750,7 +785,7 @@ export class KadiRoom extends Room<{ state: PublicGameSchema; metadata: RoomMeta
     action: GameAction,
     submittingClient: Client | null
   ): void {
-    if (this.gameState === null || this.lifecycle === "CLOSED") return;
+    if (this.gameState === null || this.lifecycle !== "IN_PROGRESS") return;
 
     const result = applyAction(this.gameState, action, {
       random: this.cryptoRandom
@@ -852,7 +887,7 @@ export class KadiRoom extends Room<{ state: PublicGameSchema; metadata: RoomMeta
       this.gameState === null ||
       this.gameState.phase === "ROUND_OVER" ||
       this.lifecycle !== "IN_PROGRESS" ||
-      !this.hasAnyLiveHuman()
+      !this.hasAnyConnectedHuman()
     ) {
       this.turnDeadline = null;
       return;
@@ -891,7 +926,8 @@ export class KadiRoom extends Room<{ state: PublicGameSchema; metadata: RoomMeta
     if (
       this.gameState === null ||
       this.lifecycle !== "IN_PROGRESS" ||
-      this.gameState.revision !== expectedRevision
+      this.gameState.revision !== expectedRevision ||
+      !this.hasAnyConnectedHuman()
     ) {
       return;
     }
@@ -943,7 +979,7 @@ export class KadiRoom extends Room<{ state: PublicGameSchema; metadata: RoomMeta
     if (
       this.gameState === null ||
       this.lifecycle !== "IN_PROGRESS" ||
-      !this.hasAnyLiveHuman()
+      !this.hasAnyConnectedHuman()
     ) {
       return;
     }
@@ -956,6 +992,9 @@ export class KadiRoom extends Room<{ state: PublicGameSchema; metadata: RoomMeta
 
     this.botTimer = setTimeout(() => {
       this.botTimer = null;
+      if (this.lifecycle !== "IN_PROGRESS" || !this.hasAnyConnectedHuman()) {
+        return;
+      }
       this.commitAuthoritativeAction(botAction, null);
     }, BOT_THINK_DELAY_MS);
   }
@@ -973,6 +1012,17 @@ export class KadiRoom extends Room<{ state: PublicGameSchema; metadata: RoomMeta
 
     if (this.gameState !== null) {
       this.gameState = updatePlayerConnection(this.gameState, playerId, true);
+    }
+
+    // Resume turn & bot timers cleanly if the match was paused while all humans were away
+    if (
+      this.lifecycle === "IN_PROGRESS" &&
+      this.gameState !== null &&
+      this.gameState.phase !== "ROUND_OVER" &&
+      this.turnTimer === null
+    ) {
+      this.armTurnDeadline();
+      this.scheduleBotTurnIfNeeded();
     }
 
     this.sendSessionWelcome(client, playerId);
@@ -997,8 +1047,9 @@ export class KadiRoom extends Room<{ state: PublicGameSchema; metadata: RoomMeta
     this.syncRoomMetadata(false);
     this.broadcastLobbyState();
 
-    if (!this.hasAnyLiveHuman()) {
+    if (!this.hasAnyConnectedHuman()) {
       this.clearTimers();
+      this.turnDeadline = null;
       return;
     }
 
@@ -1058,6 +1109,10 @@ export class KadiRoom extends Room<{ state: PublicGameSchema; metadata: RoomMeta
     return this.seats.some((s) => !s.isBot && s.connectionStatus !== "LEFT");
   }
 
+  private hasAnyConnectedHuman(): boolean {
+    return this.seats.some((s) => !s.isBot && s.connectionStatus === "CONNECTED");
+  }
+
   private sendSessionWelcome(client: Client, playerId: string): void {
     const msg: SessionWelcomeMessage = {
       protocolVersion: PROTOCOL_VERSION,
@@ -1067,7 +1122,8 @@ export class KadiRoom extends Room<{ state: PublicGameSchema; metadata: RoomMeta
       inviteCode: this.inviteCode,
       playerId,
       sessionId: client.sessionId,
-      reconnectionToken: client.reconnectionToken || `${this.roomId}:${client.sessionId}`,
+      reconnectionToken:
+        client.reconnectionToken || `${this.roomId}:${client.sessionId}`,
       serverNowMs: Date.now()
     };
     client.send(SERVER_MESSAGE.SESSION_WELCOME, msg);

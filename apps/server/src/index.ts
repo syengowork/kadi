@@ -9,18 +9,47 @@ import {
 } from "@kadi/shared";
 import { Server, WebSocketTransport } from "colyseus";
 import cors from "cors";
-import express from "express";
+import express, { type NextFunction, type Request, type Response } from "express";
 import { KadiRoom } from "./rooms/KadiRoom";
 import { inviteRegistry } from "./services/session-service";
 
-const PORT = Number(process.env.PORT ?? 2567);
-const CORS_ORIGINS = (process.env.CORS_ORIGIN ?? "http://localhost:3000")
-  .split(",")
+const rawPort = Number(process.env.PORT);
+const PORT = Number.isInteger(rawPort) && rawPort > 0 ? rawPort : 2567;
+
+const RAW_CORS_CONFIG =
+  process.env.CORS_ORIGIN ??
+  process.env.CORS_ORIGINS ??
+  "http://localhost:3000";
+
+const CORS_ORIGIN_PATTERNS = RAW_CORS_CONFIG.split(",")
   .map((origin) => origin.trim().replace(/\/+$/, ""))
   .filter(Boolean);
 
+const EXACT_ORIGINS = new Set<string>(
+  CORS_ORIGIN_PATTERNS.filter((pattern) => !pattern.includes("*"))
+);
+const ALLOW_ANY_ORIGIN = CORS_ORIGIN_PATTERNS.includes("*");
+const WILDCARD_ORIGIN_REGEXES = CORS_ORIGIN_PATTERNS.filter(
+  (pattern) => pattern !== "*" && pattern.includes("*")
+).map((pattern) => {
+  const escaped = pattern
+    .replace(/[.+?^${}()|[\]\\]/g, "\\$&")
+    .replace(/\\\*/g, "[a-zA-Z0-9-]+");
+  return new RegExp(`^${escaped}$`, "i");
+});
+
+const loggedBlockedOrigins = new Set<string>();
+
+function isOriginAllowed(normalizedOrigin: string): boolean {
+  if (ALLOW_ANY_ORIGIN || EXACT_ORIGINS.has(normalizedOrigin)) {
+    return true;
+  }
+  return WILDCARD_ORIGIN_REGEXES.some((re) => re.test(normalizedOrigin));
+}
+
 async function bootstrap(): Promise<void> {
   const app = express();
+  app.disable("x-powered-by");
   app.set("trust proxy", 1);
 
   app.use(
@@ -30,17 +59,34 @@ async function bootstrap(): Promise<void> {
           callback(null, true);
           return;
         }
-        const normalized = requestOrigin.replace(/\/+$/, "");
-        if (CORS_ORIGINS.includes("*") || CORS_ORIGINS.includes(normalized)) {
+        const normalized = requestOrigin.trim().replace(/\/+$/, "");
+        if (isOriginAllowed(normalized)) {
           callback(null, true);
           return;
         }
-        callback(new Error(`Origin ${normalized} not allowed by CORS`));
+
+        if (loggedBlockedOrigins.size < 64 && !loggedBlockedOrigins.has(normalized)) {
+          loggedBlockedOrigins.add(normalized);
+          console.warn(
+            `[KADI Server] Rejected CORS origin "${normalized}". Add it to CORS_ORIGIN to allow.`
+          );
+        }
+
+        // Return false instead of throwing an Error so Express never replies with HTTP 500
+        callback(null, false);
       },
-      credentials: true
+      credentials: true,
+      methods: ["GET", "POST", "OPTIONS"],
+      allowedHeaders: ["Content-Type", "Authorization"]
     })
   );
-  app.use(express.json());
+
+  app.use(express.json({ limit: "64kb" }));
+
+  app.use((_req, res, next) => {
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    next();
+  });
 
   app.get("/", (_req, res) => {
     res.json({
@@ -51,6 +97,7 @@ async function bootstrap(): Promise<void> {
   });
 
   app.get("/health", (_req, res) => {
+    res.setHeader("Cache-Control", "no-store");
     res.json({
       ok: true,
       service: "@kadi/server",
@@ -64,6 +111,7 @@ async function bootstrap(): Promise<void> {
 
   /** Resolves a shareable 6-char invite code (e.g. from `/room/KAD7X9`) to its Colyseus `roomId`. */
   app.get("/api/rooms/resolve/:inviteCode", (req, res) => {
+    res.setHeader("Cache-Control", "no-store");
     const parsed = InviteCodeSchema.safeParse(req.params.inviteCode);
     if (!parsed.success) {
       res.status(400).json({
@@ -94,11 +142,24 @@ async function bootstrap(): Promise<void> {
 
   /** Lists open PUBLIC lobby rooms for quick join. */
   app.get("/api/rooms", (_req, res) => {
+    res.setHeader("Cache-Control", "no-store");
     res.json({
       ok: true,
       rooms: inviteRegistry.listPublicLobbyRooms()
     });
   });
+
+  app.use(
+    (err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+      console.error("[KADI Server] Unhandled HTTP error:", err);
+      if (res.headersSent) return;
+      res.status(500).json({
+        ok: false,
+        code: "INTERNAL_ERROR",
+        message: "Internal server error."
+      });
+    }
+  );
 
   const httpServer = http.createServer(app);
   const gameServer = new Server({
@@ -111,17 +172,28 @@ async function bootstrap(): Promise<void> {
 
   await gameServer.listen(PORT);
   console.log(
-    `[KADI Server] Listening on port ${PORT} (CORS: ${CORS_ORIGINS.join(", ")})`
+    `[KADI Server] Listening on port ${PORT} (CORS: ${CORS_ORIGIN_PATTERNS.join(", ")})`
   );
 
-  const shutdown = async () => {
-    console.log("[KADI Server] Shutting down gracefully...");
-    await gameServer.gracefullyShutdown(false);
-    process.exit(0);
+  let isShuttingDown = false;
+  const shutdown = async (signal: string) => {
+    if (isShuttingDown) return;
+    isShuttingDown = true;
+    console.log(`[KADI Server] Received ${signal}, shutting down gracefully...`);
+    try {
+      await gameServer.gracefullyShutdown(false);
+      process.exit(0);
+    } catch (error) {
+      console.error("[KADI Server] Error during shutdown:", error);
+      process.exit(1);
+    }
   };
 
-  process.on("SIGINT", () => void shutdown());
-  process.on("SIGTERM", () => void shutdown());
+  process.on("SIGINT", () => void shutdown("SIGINT"));
+  process.on("SIGTERM", () => void shutdown("SIGTERM"));
 }
 
-void bootstrap();
+bootstrap().catch((error) => {
+  console.error("[KADI Server] Failed to start:", error);
+  process.exit(1);
+});

@@ -1,11 +1,15 @@
-export const CHARACTER_SKIN_IDS = [
-  "nairobi_gold",
-  "kitenge_crown",
-  "westlands_neon",
-  "savanna_brass"
-] as const;
+import {
+  BOT_CHARACTER_SKIN_IDS,
+  CHARACTER_SKIN_IDS,
+  type SharedCharacterSkinId
+} from "@kadi/shared";
 
-export type CharacterSkinId = (typeof CHARACTER_SKIN_IDS)[number];
+export { BOT_CHARACTER_SKIN_IDS, CHARACTER_SKIN_IDS };
+export type CharacterSkinId = SharedCharacterSkinId;
+
+export const CHARACTER_MODELS_URL = "/models/player_characters.glb";
+export const CUSTOM_SIGNATURE_MODEL_URL =
+  "/models/characters/custom_signature.glb";
 
 export interface CharacterSkinPortraitPalette {
   readonly backdropTop: string;
@@ -27,8 +31,12 @@ export interface CharacterSkinMeta {
   readonly swatchPrimary: string;
   readonly swatchAccent: string;
   readonly badgeGlyph: string;
+  /** GLB model URL containing `Skin_<id>` (standalone GLBs lazy-load on demand). */
+  readonly modelUrl: string;
   /** Whether the character's emissive accent dynamically tints to active table suit/state. */
   readonly reactiveAccent: boolean;
+  /** Marks curated personal/signature skins (excluded from automatic AI bot assignment). */
+  readonly isSignature?: boolean;
   readonly portrait: CharacterSkinPortraitPalette;
 }
 
@@ -41,6 +49,7 @@ export const CHARACTER_SKINS: Readonly<Record<CharacterSkinId, CharacterSkinMeta
     swatchPrimary: "#151820",
     swatchAccent: "#E6C987",
     badgeGlyph: "◆",
+    modelUrl: CHARACTER_MODELS_URL,
     reactiveAccent: false,
     portrait: {
       backdropTop: "#1A202C",
@@ -62,6 +71,7 @@ export const CHARACTER_SKINS: Readonly<Record<CharacterSkinId, CharacterSkinMeta
     swatchPrimary: "#123B32",
     swatchAccent: "#F5C451",
     badgeGlyph: "♛",
+    modelUrl: CHARACTER_MODELS_URL,
     reactiveAccent: false,
     portrait: {
       backdropTop: "#174B40",
@@ -83,6 +93,7 @@ export const CHARACTER_SKINS: Readonly<Record<CharacterSkinId, CharacterSkinMeta
     swatchPrimary: "#141923",
     swatchAccent: "#38BDF8",
     badgeGlyph: "⚡",
+    modelUrl: CHARACTER_MODELS_URL,
     reactiveAccent: true,
     portrait: {
       backdropTop: "#122136",
@@ -104,6 +115,7 @@ export const CHARACTER_SKINS: Readonly<Record<CharacterSkinId, CharacterSkinMeta
     swatchPrimary: "#2D2018",
     swatchAccent: "#FFB020",
     badgeGlyph: "✦",
+    modelUrl: CHARACTER_MODELS_URL,
     reactiveAccent: false,
     portrait: {
       backdropTop: "#3A281D",
@@ -116,20 +128,42 @@ export const CHARACTER_SKINS: Readonly<Record<CharacterSkinId, CharacterSkinMeta
       outfitTrim: "#FFB020",
       shirt: "#E8DCC7"
     }
+  },
+  custom_signature: {
+    id: "custom_signature",
+    name: "Psy",
+    roleTag: "Signature",
+    vibe: "",
+    swatchPrimary: "#17223B",
+    swatchAccent: "#E6C987",
+    badgeGlyph: "★",
+    modelUrl: CUSTOM_SIGNATURE_MODEL_URL,
+    reactiveAccent: false,
+    isSignature: true,
+    portrait: {
+      backdropTop: "#1C2947",
+      backdropBottom: "#0A101E",
+      skinBase: "#5C3723",
+      skinLit: "#744830",
+      skinShade: "#432516",
+      hair: "#151417",
+      outfit: "#17223B",
+      outfitTrim: "#E6C987",
+      shirt: "#F4F1EA"
+    }
   }
 };
 
-export const CHARACTER_MODELS_URL = "/models/player_characters.glb";
-
 /**
- * Assigns distinct non-colliding skins to opponents based on the local player's chosen skin.
+ * Assigns distinct non-colliding standard skins to solo AI opponents while
+ * keeping personal signature skins strictly player-selected.
  */
 export function resolveSeatSkins(
   playerIds: readonly string[],
   localPlayerId: string,
   localSkinId: CharacterSkinId
 ): Readonly<Record<string, CharacterSkinId>> {
-  const others = CHARACTER_SKIN_IDS.filter((id) => id !== localSkinId);
+  const others = BOT_CHARACTER_SKIN_IDS.filter((id) => id !== localSkinId);
   const result: Record<string, CharacterSkinId> = {};
   let oppCursor = 0;
 

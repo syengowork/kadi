@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
+import { CharacterFacePortrait } from "@/components/characters/CharacterFacePortrait";
 import { CharacterSelector } from "@/components/characters/CharacterSelector";
 import {
   CHARACTER_SKINS,
@@ -114,7 +115,9 @@ function PresetIcon({
       return <Zap className={className} />;
     case "SUDDEN_SINGLE":
       return (
-        <span className={`font-serif text-sm leading-none font-black ${className ?? ""}`}>
+        <span
+          className={`font-serif text-sm leading-none font-black ${className ?? ""}`}
+        >
           ♠
         </span>
       );
@@ -290,6 +293,9 @@ export function PreMatchSetupModal({
                       <stop offset="50%" stopColor="#B38B4E" />
                       <stop offset="100%" stopColor="#E6C987" />
                     </linearGradient>
+                    <clipPath id="solo-host-seat-clip">
+                      <circle cx="0" cy="0" r="17" />
+                    </clipPath>
                   </defs>
 
                   <ellipse
@@ -397,27 +403,33 @@ export function PreMatchSetupModal({
                         >
                           {isLocal ? (
                             <>
+                              {/* Circular Character Skin Portrait Medallion */}
                               <circle
                                 cx="0"
                                 cy="0"
-                                r="17"
+                                r="18"
                                 fill={skin.swatchPrimary}
-                                stroke="#E6C987"
-                                strokeWidth="2"
+                              />
+                              <g clipPath="url(#solo-host-seat-clip)">
+                                <svg x="-17" y="-17" width="34" height="34">
+                                  <CharacterFacePortrait
+                                    skinId={localSkinId}
+                                    variant="avatar"
+                                    idPrefix="solo-seat-you"
+                                  />
+                                </svg>
+                              </g>
+                              <circle
+                                cx="0"
+                                cy="0"
+                                r="17.8"
+                                fill="none"
+                                stroke={skin.swatchAccent}
+                                strokeWidth="2.1"
                               />
                               <text
                                 x="0"
-                                y="4.5"
-                                textAnchor="middle"
-                                fill={skin.swatchAccent}
-                                fontSize="13"
-                                fontWeight="900"
-                              >
-                                {skin.badgeGlyph}
-                              </text>
-                              <text
-                                x="0"
-                                y="27"
+                                y="29"
                                 textAnchor="middle"
                                 fill="#F5E4BE"
                                 fontSize="8.5"

@@ -1,22 +1,12 @@
-"use client";
+import type { Metadata } from "next";
+import { CharacterShowroomClient } from "./CharacterShowroomClient";
 
-import dynamic from "next/dynamic";
-
-const CharacterShowroom = dynamic(
-  () =>
-    import("@/components/characters/CharacterShowroom").then(
-      (mod) => mod.CharacterShowroom
-    ),
-  {
-    ssr: false,
-    loading: () => (
-      <main className="flex min-h-dvh items-center justify-center bg-[#0B0E14] text-xs font-semibold tracking-[0.22em] text-[#E6C987]">
-        LOADING NAIROBI LOUNGE CHARACTER SHOWROOM...
-      </main>
-    )
-  }
-);
+export const metadata: Metadata = {
+  title: "Character Showroom",
+  description:
+    "Inspect KADI's 3D Nairobi Lounge character skins, 2D SVG portraits, and 10 gameplay animation states."
+};
 
 export default function CharactersPreviewPage() {
-  return <CharacterShowroom />;
+  return <CharacterShowroomClient />;
 }

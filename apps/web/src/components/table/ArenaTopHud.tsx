@@ -7,6 +7,8 @@ import type {
 } from "@kadi/game-engine";
 import type { TurnDeadline } from "@kadi/shared";
 import type { ReactNode } from "react";
+import { SUIT_THEMES } from "@/components/cards/card-tokens";
+import { CharacterFacePortrait } from "@/components/characters/CharacterFacePortrait";
 import {
   CHARACTER_SKINS,
   type CharacterSkinId
@@ -78,12 +80,9 @@ export interface ArenaTopHudProps {
 
 /**
  * Minimalist Arena Top HUD:
- * - Top-Left: CoD Mobile–inspired all-player squad stack (active turn lights up).
+ * - Top-Left: CoD Mobile–inspired all-player squad stack with live character face portraits.
  *   Automatically tightens on ultra-short mobile landscape screens to prevent feed overlap.
- * - Top-Right: Minimal stopwatch (online) + feature-detected controls:
- *   - Native fullscreen toggle only where Fullscreen API is supported.
- *   - Dedicated Install App button on iPhone browser tabs (never misrepresented as Exit Fullscreen).
- *   - Standalone installed PWA omits redundant fullscreen toggles cleanly.
+ * - Top-Right: Minimal stopwatch (online) + feature-detected display & table controls.
  */
 export function ArenaTopHud({
   players,
@@ -119,6 +118,21 @@ export function ArenaTopHud({
   const isDenseUltra = isUltraCompactLandscape && players.length >= 5;
   const isNativeFullscreen = displayMode === "NATIVE_FULLSCREEN";
 
+  // Live table accent for reactive character portraits (e.g., Westlands Neon visor)
+  const pendingBombCount = publicView.pendingBomb?.drawCount ?? 0;
+  const activeSuitDisplay =
+    publicView.activeCardRequest?.suit ?? publicView.activeSuit;
+  const tableAccentColor =
+    pendingBombCount > 0
+      ? "#FF3B6B"
+      : publicView.activeCardRequest !== null
+        ? "#F5C451"
+        : publicView.openColor === "RED"
+          ? "#FF4D8D"
+          : publicView.openColor === "BLACK"
+            ? "#38BDF8"
+            : SUIT_THEMES[activeSuitDisplay].accent;
+
   const iconBtnClass = isCompactLandscape
     ? "flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-white/12 bg-[#0B0E14]/72 text-[#E8E0D1] backdrop-blur-sm transition hover:border-[#E6C987]/65 hover:text-[#E6C987]"
     : "flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-white/12 bg-[#0B0E14]/72 text-[#E8E0D1] backdrop-blur-sm transition hover:border-[#E6C987]/65 hover:text-[#E6C987] md:h-9 md:w-9";
@@ -137,7 +151,7 @@ export function ArenaTopHud({
             : "pt-[max(0.4rem,env(safe-area-inset-top))] md:px-4 md:pt-3"
       ].join(" ")}
     >
-      {/* TOP-LEFT: CoD Mobile–Style Squad Roster (Displays ALL Players) */}
+      {/* TOP-LEFT: CoD Mobile–Style Squad Roster with Character Face Portraits */}
       <div
         className={`pointer-events-none flex flex-col ${
           isUltraCompactLandscape ? "gap-0.5" : "gap-1"
@@ -151,7 +165,12 @@ export function ArenaTopHud({
           const isLocal = p.id === localPlayerId;
           const badgeColor =
             SQUAD_NUMBER_COLORS[idx % SQUAD_NUMBER_COLORS.length]!;
-          const skin = CHARACTER_SKINS[playerSkins[p.id] ?? "nairobi_gold"];
+          const rawSkinId = playerSkins[p.id];
+          const resolvedSkinId: CharacterSkinId =
+            rawSkinId && rawSkinId in CHARACTER_SKINS
+              ? rawSkinId
+              : "nairobi_gold";
+          const skin = CHARACTER_SKINS[resolvedSkinId];
           const cardBarPct = Math.max(
             p.cardCount > 0 ? 12 : 0,
             Math.min(100, (p.cardCount / 10) * 100)
@@ -163,24 +182,31 @@ export function ArenaTopHud({
               className={[
                 "flex items-center transition-all duration-200",
                 isUltraCompactLandscape ? "gap-1" : "gap-1.5",
-                !p.isConnected ? "opacity-50" : isTurn ? "opacity-100" : "opacity-80"
+                !p.isConnected ? "opacity-50" : isTurn ? "opacity-100" : "opacity-85"
               ].join(" ")}
             >
               <span
                 className={[
-                  "flex shrink-0 items-center justify-center rounded-sm border font-black shadow",
-                  isUltraCompactLandscape
-                    ? "h-4 w-4 text-[9px]"
-                    : "h-5 w-5 text-[10px]"
+                  "shrink-0 overflow-hidden rounded-sm border shadow",
+                  isDenseUltra
+                    ? "h-4 w-4"
+                    : isUltraCompactLandscape
+                      ? "h-[17px] w-[17px]"
+                      : isCompactLandscape
+                        ? "h-5 w-5"
+                        : "h-[22px] w-[22px]"
                 ].join(" ")}
                 style={{
-                  backgroundColor: skin.swatchPrimary,
-                  borderColor: isTurn ? badgeColor : `${skin.swatchAccent}66`,
-                  color: skin.swatchAccent,
+                  borderColor: isTurn ? badgeColor : `${skin.swatchAccent}88`,
                   boxShadow: isTurn ? `0 0 10px ${badgeColor}66` : undefined
                 }}
               >
-                {skin.badgeGlyph}
+                <CharacterFacePortrait
+                  skinId={resolvedSkinId}
+                  variant="avatar"
+                  accentColor={tableAccentColor}
+                  idPrefix={`hud-${p.id}`}
+                />
               </span>
 
               <div className="flex flex-col">

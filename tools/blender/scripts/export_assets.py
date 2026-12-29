@@ -3,7 +3,8 @@
 Validated headless Blender export pipeline for all KADI 3D arena assets.
 
 Features:
-  - Selective target export: `-- --only characters` (or card, table, totems, props, seats, all)
+  - Selective target export: `-- --only characters` or `-- --only signature`
+    (choices: card, table, totems, props, seats, characters, signature, all)
   - Optional Blender side-by-side character preview GLB: `-- --preview-lineup`
   - Atomic export via `.tmp.glb` + binary glTF 2.0 header/JSON chunk validation
     (fresh export, required root nodes, required sub-nodes/anchors, zero unexpected roots,
@@ -12,6 +13,7 @@ Features:
 
 Run headless:
   blender --background --python tools/blender/scripts/export_assets.py
+  blender --background --python tools/blender/scripts/export_assets.py -- --only signature
   blender --background --python tools/blender/scripts/export_assets.py -- --only characters --preview-lineup
 """
 
@@ -33,6 +35,7 @@ SCRIPTS_DIR = Path(__file__).resolve().parent
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
+import build_signature_character  # noqa: E402
 import generate_bomb  # noqa: E402
 import generate_card  # noqa: E402
 import generate_characters  # noqa: E402
@@ -155,6 +158,16 @@ ASSET_SPECS: dict[str, dict[str, object]] = {
         ],
         "expected_roots": [f"Skin_{sid}" for sid in generate_characters.SKIN_IDS],
     },
+    "signature": {
+        "filename": f"characters/{build_signature_character.SKIN_ID}.glb",
+        "max_kb": 140,
+        "required_nodes": [build_signature_character.ROOT_NAME]
+        + [
+            f"{build_signature_character.SKIN_ID}{suffix}"
+            for suffix in REQUIRED_CHARACTER_SUFFIXES
+        ],
+        "expected_roots": [build_signature_character.ROOT_NAME],
+    },
 }
 
 
@@ -253,8 +266,10 @@ def export_combined_props(output_path: Path) -> Path:
 
 def run_target(target: str, preview_lineup: bool) -> dict[str, object]:
     spec = ASSET_SPECS[target]
-    final_path = MODELS_DIR / str(spec["filename"])
-    tmp_path = MODELS_DIR / f".{spec['filename']}.tmp.glb"
+    rel_filename = str(spec["filename"])
+    final_path = MODELS_DIR / rel_filename
+    final_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = final_path.parent / f".{final_path.name}.tmp.glb"
     started_at = time.time()
 
     if tmp_path.exists():
@@ -287,6 +302,8 @@ def run_target(target: str, preview_lineup: bool) -> dict[str, object]:
                 generate_characters.PREVIEW_LINEUP_GLB,
                 arrange_side_by_side=True,
             )
+    elif target == "signature":
+        build_signature_character.export_signature_character(output_path=tmp_path)
     else:
         raise ValueError(f"Unknown export target: {target}")
 
@@ -299,7 +316,7 @@ def run_target(target: str, preview_lineup: bool) -> dict[str, object]:
     )
 
     os.replace(tmp_path, final_path)
-    meta["filename"] = final_path.name
+    meta["filename"] = rel_filename
     return meta
 
 
@@ -344,7 +361,10 @@ def main() -> None:
         "generatedAt": datetime.now(timezone.utc).isoformat(),
         "blenderVersion": bpy.app.version_string,
         "characterTargetHeightMeters": generate_characters.CHARACTER_TARGET_HEIGHT,
-        "characterSkins": list(generate_characters.SKIN_IDS),
+        "characterSkins": [
+            *generate_characters.SKIN_IDS,
+            build_signature_character.SKIN_ID,
+        ],
         "assets": manifest_assets,
     }
     MANIFEST_PATH.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
@@ -356,7 +376,7 @@ def main() -> None:
         kb = float(m["kb"])  # type: ignore[index]
         total_kb += kb
         print(
-            f"  [VERIFIED] {m['filename']:<22} {kb:6.1f} KB | {m['nodes']:3d} nodes | {m['meshes']:2d} meshes | sha256:{m['sha256']}"  # type: ignore[index]
+            f"  [VERIFIED] {m['filename']:<32} {kb:6.1f} KB | {m['nodes']:3d} nodes | {m['meshes']:2d} meshes | sha256:{m['sha256']}"  # type: ignore[index]
         )
     print(f"  EXPORTED SUBSET TOTAL: {total_kb:6.1f} KB")
     print(f"  MANIFEST WRITTEN:      {MANIFEST_PATH}\n")
