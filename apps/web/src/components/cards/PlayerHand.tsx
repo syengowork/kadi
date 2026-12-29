@@ -40,7 +40,7 @@ function getPlayStackSlicePx(
 
 /**
  * Clean, unclipped Partitioned Two-Hand Kadi layout:
- * - Zero bottom text labels ("To Play" / "In Hand" removed).
+ * - Turn-aware playability lift: legal cards gently rise with a subtle brass glow on your turn.
  * - Ample transparent headroom inside every scroll container so card tops & badges never clip.
  * - Strictly viewport-clamped width so large hands always scroll smoothly on mobile & 2D.
  */
@@ -233,19 +233,20 @@ export function PlayerHand({
     ? { duration: 0.01 }
     : { type: "spring" as const, stiffness: 420, damping: 32, mass: 0.75 };
 
-  // Generous internal pt-6 paired with -mt-4 keeps hover & badges 100% unclipped without extra height
-  const railPadding = compact ? "pt-5 pb-1" : "pt-6 pb-1.5";
+  // Generous internal top headroom paired with negative outer margin keeps lifted cards & badges 100% unclipped
+  const railPadding = compact ? "pt-6 pb-1" : "pt-7 pb-1.5";
+  const showTurnPlayabilityLift = !disabled && playableCardIds !== undefined;
 
   return (
     <LayoutGroup>
       <div ref={containerRef} className={`relative w-full max-w-full ${className}`}>
         <div
           className={[
-            "flex w-full max-w-full items-end -mt-3",
+            "flex w-full max-w-full items-end -mt-4",
             isPartitioned ? "justify-center gap-2 sm:gap-4" : "justify-center"
           ].join(" ")}
         >
-          {/* LEFT PARTITION: STAGED CARDS TO PLAY (Unclipped headroom, no text label) */}
+          {/* LEFT PARTITION: STAGED CARDS TO PLAY */}
           {isPartitioned && (
             <div
               style={{ maxWidth: maxLeftBudget }}
@@ -304,7 +305,7 @@ export function PlayerHand({
             <div
               aria-hidden="true"
               className={[
-                "mb-3 w-px shrink-0 bg-gradient-to-b from-transparent via-[#E6C987]/60 to-transparent",
+                "mb-3 w-px shrink-0 bg-gradient-to-b from-transparent via-[#E6C987]/65 to-transparent",
                 compact ? "h-12" : "h-16"
               ].join(" ")}
             />
@@ -323,7 +324,7 @@ export function PlayerHand({
                   type="button"
                   aria-label="Scroll hand left"
                   onClick={() => scrollHandBy(-160)}
-                  className="absolute top-1/2 left-0.5 z-50 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full border border-[#E6C987]/55 bg-[#0B0E14]/90 text-[#E6C987] shadow-xl backdrop-blur-md transition hover:scale-110"
+                  className="absolute top-1/2 left-0.5 z-50 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full border border-[#E6C987]/65 bg-[#0B0E14]/94 text-[#E6C987] shadow-xl transition hover:scale-110"
                 >
                   <ChevronLeft className="h-4 w-4" />
                 </button>
@@ -334,7 +335,7 @@ export function PlayerHand({
                   type="button"
                   aria-label="Scroll hand right"
                   onClick={() => scrollHandBy(160)}
-                  className="absolute top-1/2 right-0.5 z-50 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full border border-[#E6C987]/55 bg-[#0B0E14]/90 text-[#E6C987] shadow-xl backdrop-blur-md transition hover:scale-110"
+                  className="absolute top-1/2 right-0.5 z-50 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full border border-[#E6C987]/65 bg-[#0B0E14]/94 text-[#E6C987] shadow-xl transition hover:scale-110"
                 >
                   <ChevronRight className="h-4 w-4" />
                 </button>
@@ -354,6 +355,8 @@ export function PlayerHand({
                 {remainingCards.map((card, index) => {
                   const playable =
                     playableCardIds === undefined || playableCardIds.has(card.id);
+                  const isActivelyPlayable = showTurnPlayabilityLift && playable;
+                  const isActivelyUnplayable = showTurnPlayabilityLift && !playable;
                   const isHovered = hoveredHandIndex === index;
                   const isPushedRight =
                     !reducedMotion &&
@@ -390,8 +393,13 @@ export function PlayerHand({
                         zIndex: isHovered ? 60 : index + 1
                       }}
                       className={[
-                        "shrink-0 transition-transform duration-150",
-                        isHovered ? "-translate-y-1.5" : "",
+                        "shrink-0 transition-all duration-150",
+                        isHovered
+                          ? "-translate-y-2.5"
+                          : isActivelyPlayable
+                            ? "-translate-y-1.5 drop-shadow-[0_6px_12px_rgba(230,201,135,0.22)]"
+                            : "",
+                        isActivelyUnplayable ? "opacity-75" : "",
                         isPushedRight ? "translate-x-4" : ""
                       ].join(" ")}
                     >

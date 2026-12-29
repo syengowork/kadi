@@ -194,13 +194,14 @@ export function createGame(options: CreateGameOptions): InternalGameState {
   const finalPrng = seededSource !== null ? seededSource.getState() : initialPrng;
 
   const players: PlayerState[] = playerInputs.map((input, index) => ({
-    id: input.id,
-    nickname: input.nickname,
-    hand: deal.hands[index] ?? [],
-    isConnected: true,
-    isCardless: false,
-    hasDeclaredKadi: false
-  }));
+  id: input.id,
+  nickname: input.nickname,
+  hand: deal.hands[index] ?? [],
+  isConnected: true,
+  isCardless: false,
+  hasDeclaredKadi: false,
+  hasTakenTurn: false
+}));
 
   return {
     revision: 0,
@@ -457,7 +458,8 @@ function handlePlayCards(
 
   let updatedPlayer: PlayerState = {
     ...player,
-    hand: remainingHand
+    hand: remainingHand,
+    hasTakenTurn: true
   };
 
   const applyNonWinningZeroHand = (): void => {
@@ -1022,7 +1024,8 @@ function handleDrawCard(
     ...player,
     hand: nextHand,
     isCardless: nextIsCardless,
-    hasDeclaredKadi: nextHasDeclaredKadi
+    hasDeclaredKadi: nextHasDeclaredKadi,
+    hasTakenTurn: true
   };
 
   const stalled = nextConsecutiveForcedPasses >= state.players.length;

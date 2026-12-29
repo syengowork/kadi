@@ -76,7 +76,8 @@ export const PublicPlayerViewSchema = z.object({
   cardCount: z.number().int().min(0),
   isConnected: z.boolean(),
   isCardless: z.boolean(),
-  hasDeclaredKadi: z.boolean()
+  hasDeclaredKadi: z.boolean(),
+  hasTakenTurn: z.boolean()
 });
 
 /**

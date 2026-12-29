@@ -82,31 +82,34 @@ export function DynamicRulesModal({
     <AnimatePresence>
       {open && (
         <motion.div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Table Rules for ${modeLabel}`}
           data-allow-scroll="true"
           initial={reducedMotion ? false : { opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={reducedMotion ? undefined : { opacity: 0 }}
           onClick={onClose}
-          className="pointer-events-auto fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+          className="pointer-events-auto fixed inset-0 z-50 flex items-center justify-center bg-black/78 p-4"
         >
           <motion.div
-            initial={reducedMotion ? false : { scale: 0.94, y: 14 }}
+            initial={reducedMotion ? false : { scale: 0.96, y: 10 }}
             animate={{ scale: 1, y: 0 }}
-            exit={reducedMotion ? undefined : { scale: 0.96, y: 8 }}
+            exit={reducedMotion ? undefined : { scale: 0.97, y: 6 }}
             onClick={(e) => e.stopPropagation()}
-            className="flex max-h-[86dvh] w-full max-w-2xl flex-col overflow-hidden rounded-3xl border border-[#C49A52]/55 bg-gradient-to-b from-[#161B23] to-[#0B0E14] text-xs shadow-2xl"
+            className="flex max-h-[86dvh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-white/12 border-t-2 border-t-[#C49A52] bg-[#0B0E14] text-xs shadow-2xl"
           >
             {/* Header */}
             <div className="flex items-center justify-between gap-3 border-b border-white/10 px-5 py-4">
               <div className="flex items-center gap-2.5">
-                <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-[#E6C987]/45 bg-[#C49A52]/20 text-[#E6C987]">
+                <div className="flex h-9 w-9 items-center justify-center rounded-lg border border-[#E6C987]/45 bg-[#C49A52]/18 text-[#E6C987]">
                   <BookOpen className="h-4 w-4" />
                 </div>
                 <div>
-                  <p className="text-[10px] font-extrabold uppercase tracking-[0.2em] text-[#E6C987]">
+                  <p className="font-mono text-[10px] font-extrabold uppercase tracking-[0.2em] text-[#E6C987]">
                     LIVE TABLE RULES · {modeLabel.toUpperCase()}
                   </p>
-                  <h2 className="text-base font-black text-white">
+                  <h2 className="font-serif text-base font-black text-white">
                     How to Play Kadi at This Table
                   </h2>
                 </div>
@@ -116,42 +119,42 @@ export function DynamicRulesModal({
                 type="button"
                 aria-label="Close rules guide"
                 onClick={onClose}
-                className="flex h-8 w-8 items-center justify-center rounded-xl border border-white/15 bg-black/40 text-neutral-300 hover:border-[#E6C987] hover:text-white"
+                className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/15 bg-white/5 text-neutral-300 transition hover:border-[#E6C987] hover:text-white"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
 
             {/* Scrollable Body */}
-            <div className="flex flex-col gap-4 overflow-y-auto p-5">
+            <div className="flex flex-col gap-3.5 overflow-y-auto p-5">
               {/* Active Specs Strip */}
               <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                <div className="rounded-xl border border-white/10 bg-black/35 p-2.5">
-                  <p className="text-[9px] font-bold uppercase tracking-wider text-neutral-400">
+                <div className="rounded-lg border border-white/10 bg-white/[0.03] p-2.5">
+                  <p className="font-mono text-[9px] font-bold uppercase tracking-wider text-neutral-400">
                     Starting Hand
                   </p>
                   <p className="mt-0.5 font-mono text-xs font-bold text-white">
                     {rules.initialHandSize} Cards
                   </p>
                 </div>
-                <div className="rounded-xl border border-white/10 bg-black/35 p-2.5">
-                  <p className="text-[9px] font-bold uppercase tracking-wider text-neutral-400">
+                <div className="rounded-lg border border-white/10 bg-white/[0.03] p-2.5">
+                  <p className="font-mono text-[9px] font-bold uppercase tracking-wider text-neutral-400">
                     Win Finish
                   </p>
                   <p className="mt-0.5 font-mono text-xs font-bold text-emerald-300">
                     {rules.winCondition === "SINGLE_CARD_ONLY" ? "1 Card Only" : "Stacks OK"}
                   </p>
                 </div>
-                <div className="rounded-xl border border-white/10 bg-black/35 p-2.5">
-                  <p className="text-[9px] font-bold uppercase tracking-wider text-neutral-400">
+                <div className="rounded-lg border border-white/10 bg-white/[0.03] p-2.5">
+                  <p className="font-mono text-[9px] font-bold uppercase tracking-wider text-neutral-400">
                     Bomb Mode
                   </p>
                   <p className="mt-0.5 font-mono text-xs font-bold text-rose-300">
                     {rules.bombStacking === "CROSS_STACK" ? "Bomb ni Bomb" : "Same Rank"}
                   </p>
                 </div>
-                <div className="rounded-xl border border-white/10 bg-black/35 p-2.5">
-                  <p className="text-[9px] font-bold uppercase tracking-wider text-neutral-400">
+                <div className="rounded-lg border border-white/10 bg-white/[0.03] p-2.5">
+                  <p className="font-mono text-[9px] font-bold uppercase tracking-wider text-neutral-400">
                     A♠ Ability
                   </p>
                   <p className="mt-0.5 font-mono text-xs font-bold text-[#E6C987]">
@@ -161,12 +164,12 @@ export function DynamicRulesModal({
               </div>
 
               {/* 1. How to Win & Niko Kadi */}
-              <section className="rounded-2xl border border-amber-400/30 bg-amber-500/10 p-3.5">
-                <h3 className="flex items-center gap-1.5 text-xs font-black uppercase tracking-wider text-[#E6C987]">
+              <section className="rounded-xl border border-amber-400/30 bg-amber-500/10 p-3.5">
+                <h3 className="flex items-center gap-1.5 font-mono text-xs font-black uppercase tracking-wider text-[#E6C987]">
                   <Trophy className="h-3.5 w-3.5" />
                   1. Winning &amp; Calling &ldquo;Niko Kadi!&rdquo;
                 </h3>
-                <ul className="mt-2 list-disc space-y-1 pl-4 text-[11px] leading-relaxed text-neutral-200">
+                <ul className="mt-2 list-disc space-y-1.5 pl-4 text-[11px] leading-relaxed text-neutral-200">
                   <li>
                     You can only win by clearing your hand on a{" "}
                     <strong>Plain card (4, 5, 6, 7, 9, 10)</strong>. Power cards (2, 3, J, K, A, Joker, unanswered Q/8) leave you{" "}
@@ -178,14 +181,25 @@ export function DynamicRulesModal({
                       : "Stack Finishes are ALLOWED: You can finish on a same-rank Plain set or an answered Question chain ending on a Plain card."}
                   </li>
                   <li>
-                    You <strong>must</strong> declare <strong>Niko Kadi!</strong> one turn before winning (either toggle <em>Play + Niko Kadi</em> when dropping into a winning hand, or press the pulsing <em>CALL NIKO KADI!</em> button before the next move).
+                    You <strong>must</strong> declare <strong>Niko Kadi!</strong> one turn before winning (either toggle <em>★ +KADI</em> when dropping into a winning hand, or press the pulsing <em>NIKO KADI!</em> button before the next move).
                   </li>
+                  {rules.cardlessBlocksWin && (
+                    <li>
+                      <strong>Cardless Win Lock:</strong> No player can win while any other player at the table is{" "}
+                      <strong>Cardless</strong>. You may still play out your hand (becoming cardless) or draw as normal.
+                    </li>
+                  )}
+                  {rules.requireAllPlayersPlayedToWin && (
+                    <li>
+                      <strong>First-Turn Rule:</strong> Every player must have played or drawn at least once before anyone can win (being skipped by a Jump or bypassed by a Kickback does not count). Until everyone has acted, clearing your hand leaves you cardless, or you may draw.
+                    </li>
+                  )}
                 </ul>
               </section>
 
               {/* 2. Questions (Q & 8) */}
-              <section className="rounded-2xl border border-emerald-400/25 bg-emerald-950/25 p-3.5">
-                <h3 className="flex items-center gap-1.5 text-xs font-black uppercase tracking-wider text-emerald-300">
+              <section className="rounded-xl border border-emerald-400/25 bg-emerald-950/25 p-3.5">
+                <h3 className="flex items-center gap-1.5 font-mono text-xs font-black uppercase tracking-wider text-emerald-300">
                   <HelpCircle className="h-3.5 w-3.5" />
                   2. Question Chains (Q &amp; 8)
                 </h3>
@@ -198,8 +212,8 @@ export function DynamicRulesModal({
               </section>
 
               {/* 3. Bombs & Defenses */}
-              <section className="rounded-2xl border border-rose-400/30 bg-rose-950/25 p-3.5">
-                <h3 className="flex items-center gap-1.5 text-xs font-black uppercase tracking-wider text-rose-300">
+              <section className="rounded-xl border border-rose-400/30 bg-rose-950/25 p-3.5">
+                <h3 className="flex items-center gap-1.5 font-mono text-xs font-black uppercase tracking-wider text-rose-300">
                   <Flame className="h-3.5 w-3.5" />
                   3. Bombs (2 = +2, 3 = +3, Joker = +5) &amp; Defenses
                 </h3>
@@ -209,6 +223,12 @@ export function DynamicRulesModal({
                 <p className="mt-1 text-[11px] leading-relaxed text-neutral-200">
                   {bombPenaltySummary}
                 </p>
+                {rules.allowAnyBombOnTopJoker && (
+                  <p className="mt-1.5 rounded-lg border border-rose-400/35 bg-rose-500/12 px-2.5 py-1.5 text-[11px] leading-relaxed text-rose-100">
+                    <strong>Top-Card Joker Bomb Rule:</strong> Because a Joker is a bomb card, whenever a Joker is on top of the table,{" "}
+                    <strong>any other bomb (any 2, 3, or Joker of any suit/color)</strong> can be played directly on top of it.
+                  </p>
+                )}
                 <ul className="mt-2 list-disc space-y-1 pl-4 text-[11px] text-neutral-300">
                   {bombDefenseItems.map((item) => (
                     <li key={item}>{item}</li>
@@ -217,8 +237,8 @@ export function DynamicRulesModal({
               </section>
 
               {/* 4. Aces & Joker Request Defense */}
-              <section className="rounded-2xl border border-sky-400/30 bg-sky-950/25 p-3.5">
-                <h3 className="flex items-center gap-1.5 text-xs font-black uppercase tracking-wider text-sky-300">
+              <section className="rounded-xl border border-sky-400/30 bg-sky-950/25 p-3.5">
+                <h3 className="flex items-center gap-1.5 font-mono text-xs font-black uppercase tracking-wider text-sky-300">
                   <Shield className="h-3.5 w-3.5" />
                   4. Aces, Special A♠ &amp; Request Counters
                 </h3>
@@ -236,8 +256,8 @@ export function DynamicRulesModal({
 
               {/* 5. Action Cards & Controls */}
               <div className="grid gap-3 sm:grid-cols-2">
-                <section className="rounded-2xl border border-white/10 bg-black/35 p-3.5">
-                  <h3 className="flex items-center gap-1.5 text-xs font-black uppercase tracking-wider text-[#E6C987]">
+                <section className="rounded-xl border border-white/10 bg-white/[0.03] p-3.5">
+                  <h3 className="flex items-center gap-1.5 font-mono text-xs font-black uppercase tracking-wider text-[#E6C987]">
                     <Sparkles className="h-3.5 w-3.5" />
                     Jumps, Kickbacks &amp; Deck
                   </h3>
@@ -254,8 +274,8 @@ export function DynamicRulesModal({
                   </ul>
                 </section>
 
-                <section className="rounded-2xl border border-white/10 bg-black/35 p-3.5">
-                  <h3 className="flex items-center gap-1.5 text-xs font-black uppercase tracking-wider text-[#E6C987]">
+                <section className="rounded-xl border border-white/10 bg-white/[0.03] p-3.5">
+                  <h3 className="flex items-center gap-1.5 font-mono text-xs font-black uppercase tracking-wider text-[#E6C987]">
                     <Keyboard className="h-3.5 w-3.5" />
                     Controls &amp; Shortcuts
                   </h3>

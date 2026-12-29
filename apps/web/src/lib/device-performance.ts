@@ -22,8 +22,8 @@ interface NavigatorWithHints extends Navigator {
 const DEFAULT_PROFILE: DeviceThermalProfile = {
   tier: "BALANCED",
   powerPreference: "default",
-  maxDprHigh: 1.4,
-  maxDprEco: 1.1,
+  maxDprHigh: 1.5,
+  maxDprEco: 1.15,
   allowSoftShadows: true,
   allowPostProcessing: true,
   allowEnvLighting: true,
@@ -32,8 +32,9 @@ const DEFAULT_PROFILE: DeviceThermalProfile = {
 };
 
 /**
- * Computes conservative, heat-conscious WebGL rendering caps tailored to the
- * current device's hardware hints instead of forcing discrete-GPU overdrive.
+ * Computes heat-conscious WebGL rendering caps tailored to the device's hardware hints.
+ * Keeps 1-frame baked procedural environment lighting enabled on ALL tiers (~0ms/frame)
+ * so brushed brass, card foil, and character materials stay vibrant even on mobile GPUs.
  */
 export function getDeviceThermalProfile(): DeviceThermalProfile {
   if (typeof window === "undefined" || typeof navigator === "undefined") {
@@ -49,24 +50,26 @@ export function getDeviceThermalProfile(): DeviceThermalProfile {
     window.matchMedia("(pointer: coarse)").matches;
   const isSmallScreen = Math.min(window.innerWidth, window.innerHeight) <= 540;
   const isMobileLike = isCoarsePointer && isSmallScreen;
+  const isUltraConstrained =
+    saveData || cores <= 2 || (memoryGb !== null && memoryGb <= 2);
 
-  // Low-power phones, older laptops (<= 4 cores / <= 4GB RAM), or data-saver mode
+  // Mobile phones & low-power laptops: crisp DPR + AA + baked IBL, no expensive multi-pass bloom
   if (
-    saveData ||
+    isUltraConstrained ||
     cores <= 4 ||
     (memoryGb !== null && memoryGb <= 4) ||
     isMobileLike
   ) {
     return {
       tier: "LOW",
-      powerPreference: "low-power",
-      maxDprHigh: isMobileLike ? 1.25 : 1.2,
-      maxDprEco: 1.0,
+      powerPreference: isMobileLike ? "default" : "low-power",
+      maxDprHigh: isUltraConstrained ? 1.2 : isMobileLike ? 1.45 : 1.35,
+      maxDprEco: isUltraConstrained ? 1.0 : 1.15,
       allowSoftShadows: false,
       allowPostProcessing: false,
-      allowEnvLighting: false,
+      allowEnvLighting: true,
       shadowMapSize: 256,
-      antialias: !isMobileLike
+      antialias: !isUltraConstrained
     };
   }
 
@@ -75,8 +78,8 @@ export function getDeviceThermalProfile(): DeviceThermalProfile {
     return {
       tier: "HIGH",
       powerPreference: "default",
-      maxDprHigh: 1.5,
-      maxDprEco: 1.15,
+      maxDprHigh: 1.6,
+      maxDprEco: 1.2,
       allowSoftShadows: true,
       allowPostProcessing: true,
       allowEnvLighting: true,

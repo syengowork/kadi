@@ -35,7 +35,8 @@ export function projectPublicView(state: InternalGameState): PublicGameView {
       cardCount: player.hand.length,
       isConnected: player.isConnected,
       isCardless: player.isCardless,
-      hasDeclaredKadi: player.hasDeclaredKadi
+      hasDeclaredKadi: player.hasDeclaredKadi,
+      hasTakenTurn: player.hasTakenTurn
     }))
   };
 }

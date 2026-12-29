@@ -10,7 +10,12 @@ import type {
   Suit,
   TurnDirection
 } from "@kadi/game-engine";
-import { ContactShadows, Environment, OrbitControls } from "@react-three/drei";
+import {
+  ContactShadows,
+  Environment,
+  Lightformer,
+  OrbitControls
+} from "@react-three/drei";
 import { Canvas } from "@react-three/fiber";
 import { Bloom, EffectComposer, Vignette } from "@react-three/postprocessing";
 import { AnimatePresence, motion } from "framer-motion";
@@ -89,8 +94,9 @@ export interface ArenaStageLayerProps {
 }
 
 /**
- * Layer 1 visual stage: mounts a thermally aware Three.js/R3F WebGL arena wrapped in an
- * Error Boundary and context-loss recovery dialog, or switches seamlessly to the 2D table.
+ * Layer 1 visual stage: mounts a thermally aware Three.js/R3F WebGL arena with
+ * 1-frame baked procedural studio IBL reflections (bright & crisp on mobile and desktop),
+ * error boundary + context-loss recovery, or seamless 2D fallback.
  */
 export function ArenaStageLayer({
   use3DRenderer,
@@ -143,11 +149,11 @@ export function ArenaStageLayer({
 
   const pendingBombCount = pendingBomb?.drawCount ?? 0;
 
-  // Device-aware feature gates keep laptops & phones cool without degrading readability
+  // Device-aware feature gates keep phones & laptops cool while maintaining crisp PBR vibrancy
   const enableSoftShadows = highQuality && thermalProfile.allowSoftShadows;
   const enablePostProcessing =
     highQuality && thermalProfile.allowPostProcessing && !reducedMotion;
-  const enableEnvLighting = highQuality && thermalProfile.allowEnvLighting;
+  const enableEnvLighting = thermalProfile.allowEnvLighting;
   const maxDpr = highQuality
     ? thermalProfile.maxDprHigh
     : thermalProfile.maxDprEco;
@@ -186,7 +192,7 @@ export function ArenaStageLayer({
                 depth: true,
                 stencil: false,
                 toneMapping: THREE.ACESFilmicToneMapping,
-                toneMappingExposure: 1.08
+                toneMappingExposure: 1.24
               }}
               camera={{
                 position: [0, 0.52, 0.68],
@@ -195,8 +201,8 @@ export function ArenaStageLayer({
                 far: 25
               }}
             >
-              <color attach="background" args={["#070A12"]} />
-              <fog attach="fog" args={["#090D17", 2.0, 4.8]} />
+              <color attach="background" args={["#0A0F1A"]} />
+              <fog attach="fog" args={["#0B111E", 2.05, 4.75]} />
 
               <ArenaWebGLGuard
                 monitorEnabled={monitorEnabled}
@@ -208,38 +214,80 @@ export function ArenaStageLayer({
                 onAutoDowngradeQuality={onAutoDowngradeQuality}
               />
 
-              {/* Lean 4-light studio rig (zero per-frame pointLight overhead) */}
-              <ambientLight intensity={0.4} color="#DCE4F2" />
-              <hemisphereLight args={["#3C527A", "#241B12", 0.6]} />
+              {/* Balanced 5-light Nairobi Lounge studio rig (illuminates felt, brass & seated characters) */}
+              <ambientLight intensity={0.58} color="#E6EEF9" />
+              <hemisphereLight args={["#5C7AA8", "#35281C", 0.92]} />
 
+              {/* Wide warm overhead lounge key spotlight covering felt + all seated players */}
               <spotLight
-                position={[0, 1.32, 0.16]}
-                angle={0.68}
-                penumbra={0.85}
-                intensity={3.1}
-                distance={4.4}
-                decay={1.45}
-                color="#FFE6BF"
+                position={[0, 1.38, 0.18]}
+                angle={0.94}
+                penumbra={0.92}
+                intensity={3.65}
+                distance={5.0}
+                decay={1.25}
+                color="#FFF0D6"
                 castShadow={enableSoftShadows}
                 shadow-mapSize-width={thermalProfile.shadowMapSize}
                 shadow-mapSize-height={thermalProfile.shadowMapSize}
                 shadow-bias={-0.0004}
               />
 
+              {/* Warm front-angled fill light bringing out character faces, outfits & front brass rail */}
               <directionalLight
-                position={[-0.9, 0.72, -1.1]}
-                intensity={0.85}
-                color="#7CB4FF"
+                position={[0.65, 1.15, 1.45]}
+                intensity={1.05}
+                color="#FFF1DC"
               />
 
+              {/* Cool midnight rim light separating silhouettes cleanly from the skyline */}
+              <directionalLight
+                position={[-1.1, 0.85, -1.25]}
+                intensity={0.95}
+                color="#8AC4FF"
+              />
+
+              {/* Offline 1-frame baked procedural studio IBL (~0ms/frame runtime cost, zero CDN fetches) */}
               <Suspense fallback={null}>
                 {enableEnvLighting && (
                   <Environment
-                    preset="night"
                     resolution={64}
                     frames={1}
-                    environmentIntensity={0.36}
-                  />
+                    environmentIntensity={highQuality ? 0.78 : 0.58}
+                  >
+                    <Lightformer
+                      form="rect"
+                      intensity={2.4}
+                      color="#FFF1D6"
+                      position={[0, 5, 0.5]}
+                      rotation={[Math.PI / 2, 0, 0]}
+                      scale={[6, 6, 1]}
+                    />
+                    <Lightformer
+                      form="rect"
+                      intensity={1.65}
+                      color="#FFE4BC"
+                      position={[0, 1.8, 4.5]}
+                      rotation={[0, Math.PI, 0]}
+                      scale={[6, 2.6, 1]}
+                    />
+                    <Lightformer
+                      form="rect"
+                      intensity={1.35}
+                      color="#7CC2FF"
+                      position={[-4.5, 2.2, -1.5]}
+                      rotation={[0, Math.PI / 2.6, 0]}
+                      scale={[4, 3, 1]}
+                    />
+                    <Lightformer
+                      form="rect"
+                      intensity={1.25}
+                      color="#F3CE8A"
+                      position={[4.5, 2.0, -1.0]}
+                      rotation={[0, -Math.PI / 2.6, 0]}
+                      scale={[4, 3, 1]}
+                    />
+                  </Environment>
                 )}
               </Suspense>
 
@@ -301,7 +349,7 @@ export function ArenaStageLayer({
                   frames={1}
                   resolution={128}
                   position={[0, -0.678, 0]}
-                  opacity={0.7}
+                  opacity={0.62}
                   scale={1.8}
                   blur={2.4}
                   far={0.85}
@@ -313,11 +361,11 @@ export function ArenaStageLayer({
                   <Bloom
                     mipmapBlur
                     resolutionScale={0.5}
-                    luminanceThreshold={1.24}
-                    intensity={0.42}
-                    radius={0.5}
+                    luminanceThreshold={1.18}
+                    intensity={0.38}
+                    radius={0.52}
                   />
-                  <Vignette eskil={false} offset={0.24} darkness={0.4} />
+                  <Vignette eskil={false} offset={0.28} darkness={0.28} />
                 </EffectComposer>
               )}
 

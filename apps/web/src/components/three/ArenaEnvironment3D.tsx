@@ -17,7 +17,7 @@ function createLoungeFloorTexture(): THREE.CanvasTexture {
   const ctx = canvas.getContext("2d");
 
   if (ctx) {
-    ctx.fillStyle = "#1B1E26";
+    ctx.fillStyle = "#20242E";
     ctx.fillRect(0, 0, 512, 512);
 
     const plankW = 64;
@@ -27,11 +27,11 @@ function createLoungeFloorTexture(): THREE.CanvasTexture {
       const colOffset = (x / plankW) % 2 === 0 ? 0 : plankH / 2;
       for (let y = -plankH; y < 512 + plankH; y += plankH) {
         const hash = ((x * 73 + (y + 256) * 37) % 19) - 9;
-        const base = 32 + Math.floor(hash * 0.7);
-        ctx.fillStyle = `rgb(${base + 11}, ${base + 6}, ${base + 2})`;
+        const base = 38 + Math.floor(hash * 0.7);
+        ctx.fillStyle = `rgb(${base + 12}, ${base + 7}, ${base + 3})`;
         ctx.fillRect(x + 1, y + colOffset + 1, plankW - 2, plankH - 2);
 
-        ctx.strokeStyle = "rgba(8, 10, 14, 0.28)";
+        ctx.strokeStyle = "rgba(8, 10, 14, 0.24)";
         ctx.lineWidth = 1;
         for (let g = 8; g < plankW - 4; g += 11) {
           ctx.beginPath();
@@ -42,7 +42,7 @@ function createLoungeFloorTexture(): THREE.CanvasTexture {
       }
     }
 
-    ctx.strokeStyle = "rgba(196, 154, 82, 0.16)";
+    ctx.strokeStyle = "rgba(218, 180, 106, 0.2)";
     ctx.lineWidth = 1.6;
     ctx.beginPath();
     ctx.moveTo(256, 0);
@@ -77,10 +77,10 @@ function createLoungeRugTexture(): THREE.CanvasTexture {
     ctx.clearRect(0, 0, size, size);
 
     const grad = ctx.createRadialGradient(half, half, 40, half, half, half);
-    grad.addColorStop(0, "#102B25");
-    grad.addColorStop(0.62, "#0E1D1C");
-    grad.addColorStop(0.88, "#161B22");
-    grad.addColorStop(1, "rgba(14, 17, 22, 0)");
+    grad.addColorStop(0, "#143830");
+    grad.addColorStop(0.62, "#112423");
+    grad.addColorStop(0.88, "#1A2029");
+    grad.addColorStop(1, "rgba(16, 20, 26, 0)");
     ctx.fillStyle = grad;
     ctx.beginPath();
     ctx.arc(half, half, half - 4, 0, Math.PI * 2);
@@ -88,7 +88,8 @@ function createLoungeRugTexture(): THREE.CanvasTexture {
 
     const ringRadii = [235, 345, 435, 468];
     ringRadii.forEach((r, idx) => {
-      ctx.strokeStyle = idx === 2 ? "rgba(230, 201, 135, 0.55)" : "rgba(196, 154, 82, 0.34)";
+      ctx.strokeStyle =
+        idx === 2 ? "rgba(235, 206, 142, 0.58)" : "rgba(196, 154, 82, 0.36)";
       ctx.lineWidth = idx === 2 ? 4 : 2;
       ctx.beginPath();
       ctx.arc(half, half, r, 0, Math.PI * 2);
@@ -96,8 +97,8 @@ function createLoungeRugTexture(): THREE.CanvasTexture {
     });
 
     const count = 24;
-    ctx.strokeStyle = "rgba(230, 201, 135, 0.42)";
-    ctx.fillStyle = "rgba(196, 154, 82, 0.22)";
+    ctx.strokeStyle = "rgba(230, 201, 135, 0.44)";
+    ctx.fillStyle = "rgba(196, 154, 82, 0.24)";
     ctx.lineWidth = 2.2;
     for (let i = 0; i < count; i += 1) {
       const ang = (i * Math.PI * 2) / count;
@@ -123,8 +124,8 @@ function createLoungeRugTexture(): THREE.CanvasTexture {
 }
 
 /**
- * Nairobi Midnight Rooftop skyline texture positioned so the lit towers & warm golden
- * horizon glow sit right inside the upper viewport behind the lounge glass rail.
+ * Refined Nairobi Midnight Rooftop skyline with layered atmospheric silhouettes
+ * and delicate low-contrast window light strips so the hero Kadi table stays dominant.
  */
 function createNairobiSkylineTexture(): THREE.CanvasTexture {
   const width = 2048;
@@ -135,22 +136,24 @@ function createNairobiSkylineTexture(): THREE.CanvasTexture {
   const ctx = canvas.getContext("2d");
 
   if (ctx) {
+    // Rich indigo-midnight dusk gradient
     const sky = ctx.createLinearGradient(0, 0, 0, height);
-    sky.addColorStop(0.0, "#080E1C");
-    sky.addColorStop(0.32, "#101E36");
-    sky.addColorStop(0.58, "#1E2D45");
-    sky.addColorStop(0.76, "#342823");
-    sky.addColorStop(0.9, "#1A1617");
-    sky.addColorStop(1.0, "#0E1015");
+    sky.addColorStop(0.0, "#0A1121");
+    sky.addColorStop(0.32, "#13223D");
+    sky.addColorStop(0.58, "#1F304B");
+    sky.addColorStop(0.76, "#2E2A33");
+    sky.addColorStop(0.9, "#171A24");
+    sky.addColorStop(1.0, "#0D1119");
     ctx.fillStyle = sky;
     ctx.fillRect(0, 0, width, height);
 
-    const horizonGlow = ctx.createLinearGradient(0, 250, 0, 445);
+    // Subtle warm golden-emerald horizon haze
+    const horizonGlow = ctx.createLinearGradient(0, 235, 0, 445);
     horizonGlow.addColorStop(0, "rgba(196, 154, 82, 0)");
-    horizonGlow.addColorStop(0.5, "rgba(232, 169, 75, 0.28)");
-    horizonGlow.addColorStop(1, "rgba(18, 59, 50, 0.2)");
+    horizonGlow.addColorStop(0.52, "rgba(224, 174, 96, 0.22)");
+    horizonGlow.addColorStop(1, "rgba(20, 68, 58, 0.18)");
     ctx.fillStyle = horizonGlow;
-    ctx.fillRect(0, 250, width, 195);
+    ctx.fillRect(0, 235, width, 210);
 
     let rng = 2026;
     const rand = () => {
@@ -158,62 +161,86 @@ function createNairobiSkylineTexture(): THREE.CanvasTexture {
       return rng / 0xffffffff;
     };
 
-    for (let i = 0; i < 140; i += 1) {
-      ctx.fillStyle = `rgba(238, 232, 218, ${(0.18 + rand() * 0.4).toFixed(2)})`;
-      ctx.fillRect(rand() * width, rand() * 195, 1.5, 1.5);
+    // Subtle night stars
+    for (let i = 0; i < 120; i += 1) {
+      ctx.fillStyle = `rgba(235, 240, 250, ${(0.12 + rand() * 0.28).toFixed(2)})`;
+      ctx.fillRect(rand() * width, rand() * 190, 1.3, 1.3);
     }
 
-    ctx.fillStyle = "#0F1624";
+    // Distant Ngong Hills / horizon silhouette
+    ctx.fillStyle = "#111A2B";
     ctx.beginPath();
-    ctx.moveTo(0, 420);
+    ctx.moveTo(0, 425);
     for (let x = 0; x <= width; x += 24) {
       const hill =
-        Math.sin(x * 0.0062) * 18 +
-        Math.sin(x * 0.015 + 0.9) * 10 +
-        Math.cos(x * 0.0028) * 14;
-      ctx.lineTo(x, 365 - hill);
+        Math.sin(x * 0.0062) * 16 +
+        Math.sin(x * 0.015 + 0.9) * 9 +
+        Math.cos(x * 0.0028) * 12;
+      ctx.lineTo(x, 368 - hill);
     }
     ctx.lineTo(width, height);
     ctx.lineTo(0, height);
     ctx.closePath();
     ctx.fill();
 
+    // Background hazy towers (soft architectural depth)
+    let bgX = 0;
+    while (bgX < width) {
+      const bw = 22 + Math.floor(rand() * 36);
+      const bh = 55 + Math.floor(rand() * 115);
+      const by = 420 - bh;
+      ctx.fillStyle = "#121B2D";
+      ctx.fillRect(bgX, by, bw - 2, bh + 100);
+      bgX += bw + Math.floor(rand() * 12);
+    }
+
+    // Foreground Nairobi towers with delicate, refined horizontal window slits
     let bx = 0;
     while (bx < width) {
-      const bw = 24 + Math.floor(rand() * 44);
-      const bh = 62 + Math.floor(rand() * 124);
-      const by = 418 - bh;
+      const bw = 26 + Math.floor(rand() * 44);
+      const bh = 56 + Math.floor(rand() * 118);
+      const by = 420 - bh;
 
-      ctx.fillStyle = "#0A0F1A";
+      ctx.fillStyle = "#0C121F";
       ctx.fillRect(bx, by, bw - 2, bh + 120);
 
-      ctx.fillStyle = "rgba(230, 201, 135, 0.35)";
-      ctx.fillRect(bx, by, bw - 2, 1.8);
+      // Soft warm crown line
+      ctx.fillStyle = "rgba(230, 201, 135, 0.22)";
+      ctx.fillRect(bx, by, bw - 2, 1.4);
 
-      const cols = Math.max(2, Math.floor((bw - 8) / 7));
-      const rows = Math.max(2, Math.floor((bh - 12) / 9));
+      const cols = Math.max(2, Math.floor((bw - 10) / 8));
+      const rows = Math.max(2, Math.floor((bh - 14) / 10));
       for (let r = 0; r < rows; r += 1) {
+        // Group lit office floors softly instead of noisy random checkerboards
+        const floorLitChance = rand() < 0.42 ? 0.32 : 0.1;
         for (let c = 0; c < cols; c += 1) {
-          if (rand() < 0.32) {
-            const warm = rand() < 0.78;
+          if (rand() < floorLitChance) {
+            const warm = rand() < 0.82;
             ctx.fillStyle = warm
-              ? `rgba(248, 210, 138, ${(0.28 + rand() * 0.52).toFixed(2)})`
-              : `rgba(74, 218, 194, ${(0.22 + rand() * 0.38).toFixed(2)})`;
-            ctx.fillRect(bx + 4 + c * 7, by + 6 + r * 9, 3.5, 4.5);
+              ? `rgba(244, 208, 146, ${(0.14 + rand() * 0.24).toFixed(2)})`
+              : `rgba(116, 206, 212, ${(0.11 + rand() * 0.18).toFixed(2)})`;
+            ctx.fillRect(bx + 5 + c * 8, by + 7 + r * 10, 4.5, 2.2);
           }
         }
       }
 
-      if (bh > 130) {
-        ctx.fillStyle = "rgba(255, 86, 110, 0.9)";
-        ctx.fillRect(bx + bw * 0.5 - 1, by - 10, 2, 10);
+      if (bh > 125) {
+        ctx.fillStyle = "rgba(255, 102, 124, 0.55)";
+        ctx.fillRect(bx + bw * 0.5 - 0.75, by - 9, 1.5, 9);
         ctx.beginPath();
-        ctx.arc(bx + bw * 0.5, by - 11, 2.2, 0, Math.PI * 2);
+        ctx.arc(bx + bw * 0.5, by - 10, 1.8, 0, Math.PI * 2);
         ctx.fill();
       }
 
-      bx += bw + Math.floor(rand() * 7);
+      bx += bw + Math.floor(rand() * 9);
     }
+
+    // Soft atmospheric bottom mist blending skyline smoothly into lounge balustrade
+    const mist = ctx.createLinearGradient(0, 330, 0, 485);
+    mist.addColorStop(0, "rgba(11, 17, 30, 0)");
+    mist.addColorStop(1, "rgba(11, 17, 30, 0.65)");
+    ctx.fillStyle = mist;
+    ctx.fillRect(0, 330, width, 155);
   }
 
   const texture = new THREE.CanvasTexture(canvas);
@@ -231,7 +258,7 @@ function createSoftCircleMoteTexture(): THREE.CanvasTexture {
   if (ctx) {
     const grad = ctx.createRadialGradient(32, 32, 0, 32, 32, 30);
     grad.addColorStop(0, "rgba(255, 232, 178, 1)");
-    grad.addColorStop(0.35, "rgba(230, 190, 110, 0.55)");
+    grad.addColorStop(0.35, "rgba(230, 190, 110, 0.5)");
     grad.addColorStop(1, "rgba(230, 190, 110, 0)");
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, 64, 64);
@@ -246,7 +273,7 @@ function AmbientGoldMotes({ reducedMotion }: { readonly reducedMotion: boolean }
   const moteTexture = useMemo(() => createSoftCircleMoteTexture(), []);
 
   const geometry = useMemo(() => {
-    const count = 28;
+    const count = 24;
     const positions = new Float32Array(count * 3);
     let seed = 4242;
     const rand = () => {
@@ -274,16 +301,16 @@ function AmbientGoldMotes({ reducedMotion }: { readonly reducedMotion: boolean }
 
   useFrame((_, delta) => {
     if (!pointsRef.current || reducedMotion) return;
-    pointsRef.current.rotation.y += Math.min(delta, 0.05) * 0.045;
+    pointsRef.current.rotation.y += Math.min(delta, 0.05) * 0.04;
   });
 
   return (
     <points ref={pointsRef} geometry={geometry}>
       <pointsMaterial
         map={moteTexture}
-        size={0.022}
+        size={0.02}
         transparent
-        opacity={0.45}
+        opacity={0.38}
         depthWrite={false}
         blending={THREE.AdditiveBlending}
         sizeAttenuation
@@ -322,7 +349,7 @@ export interface ArenaEnvironment3DProps {
 
 /**
  * Nairobi Midnight Rooftop Lounge environment using shared memoized geometries
- * and materials (zero duplicate prop allocations, zero expensive fill pointLights).
+ * and refined atmospheric lighting (zero expensive fill pointLights).
  */
 export function ArenaEnvironment3D({
   accentColor,
@@ -332,6 +359,7 @@ export function ArenaEnvironment3D({
   const floorTexture = useMemo(() => createLoungeFloorTexture(), []);
   const rugTexture = useMemo(() => createLoungeRugTexture(), []);
   const skylineTexture = useMemo(() => createNairobiSkylineTexture(), []);
+  const lampPoolTexture = useMemo(() => createSoftCircleMoteTexture(), []);
 
   // Shared geometries & materials across repeated booths, cocktail tables, and columns
   const shared = useMemo(() => {
@@ -343,56 +371,63 @@ export function ArenaEnvironment3D({
       tablePedestal: new THREE.CylinderGeometry(0.02, 0.09, 0.4, 14),
       tableTop: new THREE.CylinderGeometry(0.145, 0.145, 0.022, 20),
       tableCollar: new THREE.TorusGeometry(0.146, 0.005, 8, 24),
-      lanternGlow: new THREE.CylinderGeometry(0.032, 0.038, 0.11, 14),
-      lanternCap: new THREE.CylinderGeometry(0.044, 0.044, 0.012, 14),
+      lanternBase: new THREE.CylinderGeometry(0.026, 0.032, 0.018, 14),
+      lanternGlow: new THREE.CylinderGeometry(0.026, 0.03, 0.088, 14),
+      lanternShade: new THREE.CylinderGeometry(0.044, 0.056, 0.022, 16),
+      lanternPool: new THREE.PlaneGeometry(0.24, 0.24),
       pillarBody: new THREE.BoxGeometry(0.14, 2.0, 0.16),
-      pillarSconce: new THREE.BoxGeometry(0.007, 1.35, 0.018)
+      pillarSconce: new THREE.BoxGeometry(0.006, 1.28, 0.016)
     };
 
     const mats = {
       obsidianWood: new THREE.MeshStandardMaterial({
-        color: "#171B22",
-        roughness: 0.45,
-        metalness: 0.15
+        color: "#1B202A",
+        roughness: 0.42,
+        metalness: 0.16
       }),
       emeraldVelvet: new THREE.MeshStandardMaterial({
-        color: "#12302A",
-        roughness: 0.88,
+        color: "#143830",
+        roughness: 0.86,
         metalness: 0.04
       }),
       velvetBack: new THREE.MeshStandardMaterial({
-        color: "#15242A",
-        roughness: 0.84,
+        color: "#172A32",
+        roughness: 0.82,
         metalness: 0.08
       }),
       brass: new THREE.MeshStandardMaterial({
-        color: "#C49A52",
-        roughness: 0.26,
+        color: "#CFA65E",
+        roughness: 0.24,
         metalness: 0.9
       }),
+      darkBrass: new THREE.MeshStandardMaterial({
+        color: "#2E281F",
+        roughness: 0.34,
+        metalness: 0.78
+      }),
       pedestalMetal: new THREE.MeshStandardMaterial({
-        color: "#181C23",
-        roughness: 0.4,
-        metalness: 0.5
+        color: "#1D222B",
+        roughness: 0.38,
+        metalness: 0.55
       }),
       marbleTop: new THREE.MeshStandardMaterial({
-        color: "#1B2029",
-        roughness: 0.32,
-        metalness: 0.25
+        color: "#202632",
+        roughness: 0.28,
+        metalness: 0.26
       }),
+      // Tasteful frosted warm-amber lounge lantern (no blinding solid yellow glare)
       lanternAmber: new THREE.MeshStandardMaterial({
-        color: "#FFE2A8",
-        emissive: "#F2A944",
-        emissiveIntensity: 1.75,
-        toneMapped: false,
-        roughness: 0.2
+        color: "#E8BE7A",
+        emissive: "#D48C32",
+        emissiveIntensity: 0.78,
+        roughness: 0.32,
+        metalness: 0.06
       }),
       sconceGlow: new THREE.MeshStandardMaterial({
-        color: "#E6C987",
-        emissive: "#E8A94B",
-        emissiveIntensity: 1.3,
-        toneMapped: false,
-        roughness: 0.25
+        color: "#E2C280",
+        emissive: "#C88E3C",
+        emissiveIntensity: 0.72,
+        roughness: 0.28
       })
     };
 
@@ -404,10 +439,11 @@ export function ArenaEnvironment3D({
       floorTexture.dispose();
       rugTexture.dispose();
       skylineTexture.dispose();
+      lampPoolTexture.dispose();
       Object.values(shared.geos).forEach((g) => g.dispose());
       Object.values(shared.mats).forEach((m) => m.dispose());
     };
-  }, [floorTexture, rugTexture, skylineTexture, shared]);
+  }, [floorTexture, rugTexture, skylineTexture, lampPoolTexture, shared]);
 
   return (
     <group>
@@ -420,9 +456,9 @@ export function ArenaEnvironment3D({
         <circleGeometry args={[3.6, 48]} />
         <meshStandardMaterial
           map={floorTexture}
-          roughness={0.52}
+          roughness={0.48}
           metalness={0.14}
-          color="#E2DBD0"
+          color="#EAE3D8"
         />
       </mesh>
 
@@ -436,7 +472,7 @@ export function ArenaEnvironment3D({
         <meshStandardMaterial
           map={rugTexture}
           transparent
-          roughness={0.92}
+          roughness={0.9}
           metalness={0.05}
         />
       </mesh>
@@ -447,12 +483,12 @@ export function ArenaEnvironment3D({
         <meshBasicMaterial
           color={accentColor}
           transparent
-          opacity={0.1}
+          opacity={0.12}
           depthWrite={false}
         />
       </mesh>
 
-      {/* 3. Midnight-Velvet Rooftop Lounge Banquettes (Shared Geos + Mats) */}
+      {/* 3. Midnight-Velvet Rooftop Lounge Banquettes */}
       {LOUNGE_BOOTHS.map((booth, idx) => (
         <group
           key={`booth-${idx}`}
@@ -482,7 +518,7 @@ export function ArenaEnvironment3D({
         </group>
       ))}
 
-      {/* Cocktail Tables with Glowing Amber Brass Lanterns (Shared Geos + Mats) */}
+      {/* Cocktail Tables with Tasteful Frosted Amber Brass Lanterns */}
       {LOUNGE_SCONCE_TABLES.map((t, idx) => (
         <group key={`lamp-table-${idx}`} position={[t.x, FLOOR_Y, t.z]}>
           <mesh
@@ -501,15 +537,35 @@ export function ArenaEnvironment3D({
             geometry={shared.geos.tableCollar}
             material={shared.mats.brass}
           />
+          {/* Soft warm tabletop pool cast by lantern */}
           <mesh
-            position={[0, 0.475, 0]}
+            position={[0, 0.418, 0]}
+            rotation={[-Math.PI / 2, 0, 0]}
+            geometry={shared.geos.lanternPool}
+          >
+            <meshBasicMaterial
+              map={lampPoolTexture}
+              color="#F2B862"
+              transparent
+              opacity={0.28}
+              blending={THREE.AdditiveBlending}
+              depthWrite={false}
+            />
+          </mesh>
+          <mesh
+            position={[0, 0.425, 0]}
+            geometry={shared.geos.lanternBase}
+            material={shared.mats.brass}
+          />
+          <mesh
+            position={[0, 0.476, 0]}
             geometry={shared.geos.lanternGlow}
             material={shared.mats.lanternAmber}
           />
           <mesh
-            position={[0, 0.535, 0]}
-            geometry={shared.geos.lanternCap}
-            material={shared.mats.brass}
+            position={[0, 0.526, 0]}
+            geometry={shared.geos.lanternShade}
+            material={shared.mats.darkBrass}
           />
         </group>
       ))}
@@ -531,16 +587,16 @@ export function ArenaEnvironment3D({
       <mesh position={[0, FLOOR_Y + 0.21, 0]}>
         <cylinderGeometry args={[1.92, 1.92, 0.41, 48, 1, true]} />
         <meshStandardMaterial
-          color="#1D324A"
+          color="#213854"
           transparent
-          opacity={0.18}
+          opacity={0.16}
           roughness={0.12}
           metalness={0.4}
           side={THREE.DoubleSide}
         />
       </mesh>
 
-      {/* 6. Architectural Lounge Perimeter Columns with Warm Brass Sconces */}
+      {/* 6. Architectural Lounge Perimeter Columns with Restrained Warm Brass Sconces */}
       {PILLAR_ANGLES.map((angle, idx) => {
         const radius = 1.96;
         const x = Math.cos(angle) * radius;
@@ -567,8 +623,7 @@ export function ArenaEnvironment3D({
           <meshStandardMaterial
             color="#E6C987"
             emissive="#FFD89B"
-            emissiveIntensity={1.45}
-            toneMapped={false}
+            emissiveIntensity={1.15}
             roughness={0.2}
             metalness={0.85}
           />

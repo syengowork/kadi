@@ -8,7 +8,7 @@ import {
   type TurnDirection,
   isJokerCard
 } from "@kadi/game-engine";
-import { useFrame } from "@react-three/fiber";
+import { useFrame, useThree } from "@react-three/fiber";
 import { useEffect, useMemo, useRef } from "react";
 import * as THREE from "three";
 import {
@@ -43,38 +43,35 @@ const SURFACE_HOLO_FRAGMENT = /* glsl */ `
   void main() {
     vec4 tex = texture2D(uMap, vUv);
 
-    float scanPhase = uReducedMotion > 0.5 ? 0.0 : uTime * 7.5;
-    float scan = sin(vUv.y * 190.0 - scanPhase) * 0.5 + 0.5;
-    float scanFactor = mix(0.90, 1.06, scan);
+    // Gentle low-aliasing hologram texture shimmer (sharp on mobile & desktop DPR)
+    float scanPhase = uReducedMotion > 0.5 ? 0.0 : uTime * 5.2;
+    float scan = sin(vUv.y * 110.0 - scanPhase) * 0.5 + 0.5;
+    float scanFactor = mix(0.96, 1.03, scan);
 
     vec2 discardUv = vec2(0.621, 0.477);
     vec2 aspectDelta = (vUv - discardUv) * vec2(1.474, 1.0);
     float dist = length(aspectDelta);
 
-    float waveRadius = uRipple * 1.18;
-    float waveRing = exp(-pow((dist - waveRadius) * 16.0, 2.0)) * (1.0 - uRipple);
+    float waveRadius = uRipple * 0.92;
+    float waveRing = exp(-pow((dist - waveRadius) * 14.0, 2.0)) * (1.0 - uRipple);
 
     float breath = uReducedMotion > 0.5
       ? 1.0
-      : 0.93 + 0.12 * sin(uTime * (uBombActive > 0.5 ? 5.2 : 2.1));
+      : 0.96 + 0.08 * sin(uTime * (uBombActive > 0.5 ? 4.8 : 2.0));
 
     vec2 centered = (vUv - 0.5) * 2.0;
-    float edgeSoft = 1.0 - smoothstep(0.86, 1.04, max(abs(centered.x), abs(centered.y)));
+    float edgeSoft = 1.0 - smoothstep(0.84, 1.0, max(abs(centered.x), abs(centered.y)));
 
-    // Calibrated so warm-ivory cards resting on the discard pile never blow out under Bloom
-    vec3 baseRgb = tex.rgb * scanFactor * breath * (uBombActive > 0.5 ? 1.2 : 1.05);
-    vec3 shockRgb = uColor * waveRing * 1.5 * edgeSoft;
+    vec3 baseRgb = tex.rgb * scanFactor * breath * (uBombActive > 0.5 ? 1.15 : 1.06);
+    vec3 shockRgb = uColor * waveRing * 1.15 * edgeSoft;
 
-    float alpha = clamp(tex.a * 0.92 + waveRing * 0.52 * edgeSoft, 0.0, 1.0);
+    float alpha = clamp(tex.a * 0.94 + waveRing * 0.42 * edgeSoft, 0.0, 1.0);
     if (alpha < 0.005) discard;
 
     gl_FragColor = vec4(baseRgb + shockRgb, alpha);
   }
 `;
 
-/**
- * Draws the exact Nairobi Monarch master suit Bezier silhouettes on the 3D table felt.
- */
 function drawSuitPath(
   ctx: CanvasRenderingContext2D,
   suit: Suit,
@@ -150,9 +147,6 @@ function drawSuitPath(
   ctx.restore();
 }
 
-/**
- * Draws the Nairobi Monarch 3-point Jester Crown crest on the felt when a Joker is active.
- */
 function drawJesterCrest(
   ctx: CanvasRenderingContext2D,
   cx: number,
@@ -163,7 +157,6 @@ function drawJesterCrest(
   ctx.translate(cx, cy);
   ctx.scale(scale, scale);
 
-  // Three-point Jester crown silhouette
   ctx.beginPath();
   ctx.moveTo(-10.5, 5.5);
   ctx.lineTo(-11.5, -3.5);
@@ -176,7 +169,6 @@ function drawJesterCrest(
   ctx.fill();
   ctx.stroke();
 
-  // Three brass bell tips
   const bells: readonly [number, number][] = [
     [-11.5, -5.4],
     [0, -12.4],
@@ -189,7 +181,6 @@ function drawJesterCrest(
     ctx.stroke();
   }
 
-  // Lower crown band
   ctx.fillRect(-10.5, 6.6, 21, 2.4);
   ctx.restore();
 }
@@ -200,7 +191,9 @@ function createSurfaceHologramTexture(
   direction: TurnDirection,
   pendingBombCount: number,
   activeCardRequest: ActiveCardRequest | null,
-  openColor: JokerColor | null
+  openColor: JokerColor | null,
+  hideBottomCue: boolean,
+  maxAnisotropy: number
 ): THREE.CanvasTexture {
   const width = 1024;
   const height = 704;
@@ -227,11 +220,11 @@ function createSurfaceHologramTexture(
 
   const highlight =
     pendingBombCount > 0
-      ? "#FFD1DC"
+      ? "#FFD5DF"
       : activeCardRequest !== null
-        ? "#FFF1C1"
+        ? "#FFF2C6"
         : openColor !== null
-          ? "#E8E0D1"
+          ? "#EFE7D8"
           : cardTheme.highlight;
 
   if (ctx) {
@@ -255,15 +248,16 @@ function createSurfaceHologramTexture(
     ctx.closePath();
     ctx.clip();
 
-    // Softened discard glow pool so warm ivory card faces stay crisp
-    const pool = ctx.createRadialGradient(636, 368, 44, 512, 352, 470);
-    pool.addColorStop(0, `${accent}26`);
-    pool.addColorStop(0.55, `${accent}10`);
+    // Clean radial pool centered behind discard pile without washing out ivory card faces
+    const pool = ctx.createRadialGradient(636, 368, 48, 512, 352, 470);
+    pool.addColorStop(0, `${accent}24`);
+    pool.addColorStop(0.55, `${accent}0E`);
     pool.addColorStop(1, "rgba(0,0,0,0)");
     ctx.fillStyle = pool;
     ctx.fillRect(0, 0, width, height);
 
-    ctx.strokeStyle = `${accent}1B`;
+    // Subtle Kenyan diamond lattice watermark
+    ctx.strokeStyle = `${accent}1A`;
     ctx.lineWidth = 1.25;
     const step = 64;
     for (let x = -step; x <= width + step; x += step) {
@@ -278,7 +272,8 @@ function createSurfaceHologramTexture(
       }
     }
 
-    ctx.strokeStyle = `${accent}66`;
+    // Crisp chamfered inner table pinstripe
+    ctx.strokeStyle = `${accent}6E`;
     ctx.lineWidth = 2.5;
     ctx.beginPath();
     ctx.moveTo(padX + cxChamfer + 12, padY + 12);
@@ -292,85 +287,89 @@ function createSurfaceHologramTexture(
     ctx.closePath();
     ctx.stroke();
 
-    // LEFT WING
+    // LEFT WING (Hero Rank / Bomb Count Emblem)
     const leftX = 158;
-    const wingY = 358;
+    const wingY = 354;
     ctx.save();
-    ctx.strokeStyle = `${accent}70`;
-    ctx.lineWidth = 2.4;
+    ctx.strokeStyle = `${accent}78`;
+    ctx.lineWidth = 2.6;
     ctx.beginPath();
-    ctx.moveTo(leftX, wingY - 126);
-    ctx.lineTo(leftX + 106, wingY);
-    ctx.lineTo(leftX, wingY + 126);
-    ctx.lineTo(leftX - 106, wingY);
+    ctx.moveTo(leftX, wingY - 122);
+    ctx.lineTo(leftX + 104, wingY);
+    ctx.lineTo(leftX, wingY + 122);
+    ctx.lineTo(leftX - 104, wingY);
     ctx.closePath();
     ctx.stroke();
 
-    ctx.strokeStyle = "#E6C98755";
-    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = "#E6C98760";
+    ctx.lineWidth = 1.6;
     ctx.setLineDash([8, 6]);
     ctx.beginPath();
-    ctx.arc(leftX, wingY, 82, 0, Math.PI * 2);
+    ctx.arc(leftX, wingY, 80, 0, Math.PI * 2);
     ctx.stroke();
     ctx.setLineDash([]);
 
     const leftHeroText =
-      activeCardRequest !== null
-        ? activeCardRequest.rank
-        : openColor !== null
-          ? "ANY"
-          : isJokerCard(card)
-            ? "+5"
-            : card.rank;
+      pendingBombCount > 0
+        ? `+${pendingBombCount}`
+        : activeCardRequest !== null
+          ? activeCardRequest.rank
+          : openColor !== null
+            ? "ANY"
+            : isJokerCard(card)
+              ? "+5"
+              : card.rank;
 
-    ctx.font = `800 ${leftHeroText.length >= 3 ? 62 : leftHeroText.length > 1 ? 104 : 126}px ${SERIF_STACK}`;
+    ctx.font = `800 ${
+      leftHeroText.length >= 3 ? 68 : leftHeroText.length > 1 ? 104 : 126
+    }px ${SERIF_STACK}`;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     ctx.shadowColor = accent;
-    ctx.shadowBlur = 22;
-    ctx.fillStyle = `${highlight}E6`;
+    ctx.shadowBlur = 18;
+    ctx.fillStyle = `${highlight}F2`;
     ctx.fillText(leftHeroText, leftX, wingY - 2);
     ctx.lineWidth = 2.2;
-    ctx.strokeStyle = "#FFFFFFAA";
+    ctx.strokeStyle = "#FFFFFFB8";
     ctx.strokeText(leftHeroText, leftX, wingY - 2);
 
-    ctx.shadowBlur = 10;
+    ctx.shadowBlur = 8;
     ctx.font = `800 19px ${SANS_STACK}`;
-    ctx.fillStyle = pendingBombCount > 0 ? "#FF7A99" : "#E6C987E0";
+    ctx.fillStyle = pendingBombCount > 0 ? "#FF8EA8" : "#E6C987E8";
     const leftSub =
       pendingBombCount > 0
-        ? `BOMB +${pendingBombCount}`
+        ? "ACTIVE BOMB"
         : activeCardRequest !== null
           ? "LOCKED CARD"
           : openColor !== null
             ? `${openColor} OPEN`
             : meta.roleTag;
-    ctx.fillText(leftSub, leftX, wingY + 96);
+    ctx.fillText(leftSub, leftX, wingY + 94);
     ctx.restore();
 
-    // RIGHT WING
+    // RIGHT WING (Hero Suit / Jester Crest Emblem)
     const rightX = 862;
     ctx.save();
-    ctx.strokeStyle = `${accent}70`;
-    ctx.lineWidth = 2.4;
+    ctx.strokeStyle = `${accent}78`;
+    ctx.lineWidth = 2.6;
     ctx.beginPath();
-    ctx.moveTo(rightX, wingY - 126);
-    ctx.lineTo(rightX + 106, wingY);
-    ctx.lineTo(rightX, wingY + 126);
-    ctx.lineTo(rightX - 106, wingY);
+    ctx.moveTo(rightX, wingY - 122);
+    ctx.lineTo(rightX + 104, wingY);
+    ctx.lineTo(rightX, wingY + 122);
+    ctx.lineTo(rightX - 104, wingY);
     ctx.closePath();
     ctx.stroke();
 
-    ctx.strokeStyle = "#E6C98755";
-    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = "#E6C98760";
+    ctx.lineWidth = 1.6;
     ctx.setLineDash([8, 6]);
     ctx.beginPath();
-    ctx.arc(rightX, wingY, 82, 0, Math.PI * 2);
+    ctx.arc(rightX, wingY, 80, 0, Math.PI * 2);
     ctx.stroke();
     ctx.setLineDash([]);
 
     ctx.shadowColor = accent;
-    ctx.shadowBlur = 24;
+    ctx.shadowBlur = 18;
     if (openColor !== null) {
       const pair: readonly [Suit, Suit] =
         openColor === "RED" ? ["HEARTS", "DIAMONDS"] : ["CLUBS", "SPADES"];
@@ -381,24 +380,24 @@ function createSurfaceHologramTexture(
       ctx.fillStyle = SUIT_THEMES[pair[1]].accent;
       ctx.fill();
     } else if (activeCardRequest === null && isJokerCard(card)) {
-      ctx.fillStyle = `${accent}CC`;
-      ctx.strokeStyle = `${highlight}EE`;
-      ctx.lineWidth = 0.8;
+      ctx.fillStyle = `${accent}D4`;
+      ctx.strokeStyle = `${highlight}F2`;
+      ctx.lineWidth = 0.85;
       drawJesterCrest(ctx, rightX, wingY + 2, 4.6);
     } else {
       drawSuitPath(ctx, displaySuit, rightX, wingY - 4, 5.5);
-      ctx.fillStyle = `${suitTheme.accent}D4`;
+      ctx.fillStyle = `${suitTheme.accent}DC`;
       ctx.fill();
       ctx.lineWidth = 2.6;
-      ctx.strokeStyle = `${highlight}EE`;
+      ctx.strokeStyle = `${highlight}F2`;
       ctx.stroke();
     }
 
-    ctx.shadowBlur = 10;
+    ctx.shadowBlur = 8;
     ctx.font = `800 19px ${SANS_STACK}`;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.fillStyle = `${highlight}E6`;
+    ctx.fillStyle = `${highlight}EE`;
     ctx.fillText(
       openColor !== null
         ? openColor === "RED"
@@ -410,14 +409,14 @@ function createSurfaceHologramTexture(
             : "SHADOW JOKER"
           : suitTheme.label.toUpperCase(),
       rightX,
-      wingY + 96
+      wingY + 94
     );
     ctx.restore();
 
     // TOP FELT ARC
     ctx.save();
     ctx.shadowColor = accent;
-    ctx.shadowBlur = 16;
+    ctx.shadowBlur = 12;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
 
@@ -425,50 +424,58 @@ function createSurfaceHologramTexture(
       activeCardRequest !== null
         ? `◆  LOCKED REQUEST  ·  ${activeCardRequest.rank} OF ${suitTheme.label.toUpperCase()}  ◆`
         : openColor !== null
-          ? `◆  OPEN ${openColor} TABLE  ·  ${openColor === "RED" ? "♥ HEARTS OR ♦ DIAMONDS" : "♣ CLUBS OR ♠ SPADES"}  ◆`
+          ? `◆  OPEN ${openColor} TABLE  ·  ${
+              openColor === "RED" ? "♥ HEARTS OR ♦ DIAMONDS" : "♣ CLUBS OR ♠ SPADES"
+            }  ◆`
           : isJokerCard(card)
-            ? `◆  ${card.jokerColor === "RED" ? "FIRE" : "SHADOW"} JOKER  ·  ACTIVE ${suitTheme.symbol} ${suitTheme.label.toUpperCase()}  ◆`
-            : `${suitTheme.symbol}  ${card.rank} OF ${suitTheme.label.toUpperCase()}  ·  ${meta.roleTag}  ${suitTheme.symbol}`;
+            ? `◆  ${card.jokerColor === "RED" ? "FIRE" : "SHADOW"} JOKER  ·  ACTIVE ${
+                suitTheme.symbol
+              } ${suitTheme.label.toUpperCase()}  ◆`
+            : `${suitTheme.symbol}  ${card.rank} OF ${suitTheme.label.toUpperCase()}  ·  ${
+                meta.roleTag
+              }  ${suitTheme.symbol}`;
 
-    ctx.font = `800 25px ${SERIF_STACK}`;
-    ctx.fillStyle = "#F7F1E5F0";
-    ctx.fillText(topHeadline, width / 2, 76);
+    ctx.font = `800 24px ${SERIF_STACK}`;
+    ctx.fillStyle = "#F7F1E5F5";
+    ctx.fillText(topHeadline, width / 2, 74);
 
     ctx.strokeStyle = `${accent}88`;
     ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.moveTo(250, 104);
-    ctx.lineTo(774, 104);
+    ctx.moveTo(250, 102);
+    ctx.lineTo(774, 102);
     ctx.stroke();
     ctx.restore();
 
-    // BOTTOM FELT ARC
+    // BOTTOM FELT ARC (Text hidden on compact mobile landscape to prevent overlap with action buttons)
     ctx.save();
-    ctx.shadowColor = accent;
-    ctx.shadowBlur = 14;
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-
-    const dirGlyph = direction === 1 ? "↻ CLOCKWISE" : "↺ COUNTER-CW";
-    const bottomCue =
-      pendingBombCount > 0
-        ? `STACK BOMB, REDIRECT (J/K), BLOCK (A), OR DRAW +${pendingBombCount}  ·  ${dirGlyph}`
-        : activeCardRequest !== null
-          ? `PLAY ${activeCardRequest.rank}${suitTheme.symbol}, COUNTER WITH ACE / JOKER, OR DRAW  ·  ${dirGlyph}`
-          : openColor !== null
-            ? `PLAY ANY ${openColor} CARD OR ACE  ·  ${dirGlyph}`
-            : `PLAY ${suitTheme.symbol} ${suitTheme.label.toUpperCase()} OR RANK ${card.rank}  ·  ${dirGlyph}`;
-
-    ctx.strokeStyle = `${accent}88`;
+    ctx.strokeStyle = `${accent}78`;
     ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.moveTo(220, 600);
-    ctx.lineTo(804, 600);
+    ctx.moveTo(240, 604);
+    ctx.lineTo(784, 604);
     ctx.stroke();
 
-    ctx.font = `800 20px ${SANS_STACK}`;
-    ctx.fillStyle = pendingBombCount > 0 ? "#FF92AC" : `${highlight}F0`;
-    ctx.fillText(bottomCue, width / 2, 632);
+    if (!hideBottomCue) {
+      ctx.shadowColor = accent;
+      ctx.shadowBlur = 12;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+
+      const dirGlyph = direction === 1 ? "↻ CLOCKWISE" : "↺ COUNTER-CW";
+      const bottomCue =
+        pendingBombCount > 0
+          ? `STACK BOMB, REDIRECT (J/K), BLOCK (A), OR DRAW +${pendingBombCount}  ·  ${dirGlyph}`
+          : activeCardRequest !== null
+            ? `PLAY ${activeCardRequest.rank}${suitTheme.symbol}, COUNTER WITH ACE / JOKER, OR DRAW  ·  ${dirGlyph}`
+            : openColor !== null
+              ? `PLAY ANY ${openColor} CARD OR ACE  ·  ${dirGlyph}`
+              : `PLAY ${suitTheme.symbol} ${suitTheme.label.toUpperCase()} OR RANK ${card.rank}  ·  ${dirGlyph}`;
+
+      ctx.font = `800 20px ${SANS_STACK}`;
+      ctx.fillStyle = pendingBombCount > 0 ? "#FF92AC" : `${highlight}F0`;
+      ctx.fillText(bottomCue, width / 2, 634);
+    }
     ctx.restore();
 
     ctx.restore();
@@ -476,7 +483,7 @@ function createSurfaceHologramTexture(
 
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
-  texture.anisotropy = 8;
+  texture.anisotropy = Math.min(8, Math.max(1, maxAnisotropy));
   return texture;
 }
 
@@ -501,6 +508,11 @@ export function TableSurfaceHologram3D({
   enabled = true,
   reducedMotion = false
 }: TableSurfaceHologram3DProps) {
+  const size = useThree((s) => s.size);
+  const gl = useThree((s) => s.gl);
+  const hideBottomCue = size.width > size.height && size.height <= 520;
+  const maxAnisotropy = gl.capabilities.getMaxAnisotropy();
+
   const materialRef = useRef<THREE.ShaderMaterial | null>(null);
   const rippleRef = useRef<number>(1);
   const lastKeyRef = useRef<string>(
@@ -527,9 +539,20 @@ export function TableSurfaceHologram3D({
         direction,
         pendingBombCount,
         activeCardRequest,
-        openColor
+        openColor,
+        hideBottomCue,
+        maxAnisotropy
       ),
-    [card, activeSuit, direction, pendingBombCount, activeCardRequest, openColor]
+    [
+      card,
+      activeSuit,
+      direction,
+      pendingBombCount,
+      activeCardRequest,
+      openColor,
+      hideBottomCue,
+      maxAnisotropy
+    ]
   );
 
   useEffect(() => {

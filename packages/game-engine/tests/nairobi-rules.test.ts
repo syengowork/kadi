@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  CLASSIC_LOUNGE_RULES,
   NAIROBI_STREET_RULES,
   SUDDEN_SINGLE_RULES,
   TOP_CARD_BLITZ_RULES,
@@ -21,7 +22,6 @@ describe("Nairobi Street Rules: Special A♠, Double Requests, Counters, Free Q/
       rules: NAIROBI_STREET_RULES
     });
 
-    // P1 plays Special A♠ with atomic Niko Kadi
     const s1 = expectAccepted(
       applyAction(state, {
         type: "PLAY_CARDS",
@@ -37,7 +37,6 @@ describe("Nairobi Street Rules: Special A♠, Double Requests, Counters, Free Q/
     expect(s1.state.pendingSuitChoice?.allowRankRequest).toBe(true);
     expect(s1.state.players[0]?.hasDeclaredKadi).toBe(true);
 
-    // P1 locks 9 of CLUBS
     const s2 = expectAccepted(
       applyAction(s1.state, {
         type: "CHOOSE_SUIT",
@@ -57,7 +56,6 @@ describe("Nairobi Street Rules: Special A♠, Double Requests, Counters, Free Q/
     });
     expect(s2.state.currentPlayerIndex).toBe(1);
 
-    // P2 cannot play 7♣ (wrong rank) or 9♥ (wrong suit)
     expectRejected(
       applyAction(s2.state, {
         type: "PLAY_CARDS",
@@ -79,7 +77,6 @@ describe("Nairobi Street Rules: Special A♠, Double Requests, Counters, Free Q/
       "TABLE_MISMATCH"
     );
 
-    // P2 and P3 must draw -> lock persists all the way back to P1
     const s3 = expectAccepted(
       applyAction(s2.state, {
         type: "DRAW_CARD",
@@ -100,7 +97,6 @@ describe("Nairobi Street Rules: Special A♠, Double Requests, Counters, Free Q/
     );
     expect(s4.state.currentPlayerIndex).toBe(0);
 
-    // P1 plays 9♣ and wins!
     const win = expectAccepted(
       applyAction(s4.state, {
         type: "PLAY_CARDS",
@@ -124,7 +120,6 @@ describe("Nairobi Street Rules: Special A♠, Double Requests, Counters, Free Q/
       rules: NAIROBI_STREET_RULES
     });
 
-    // 1 normal Ace -> allowRankRequest = false
     const oneA = expectAccepted(
       applyAction(state, {
         type: "PLAY_CARDS",
@@ -147,7 +142,6 @@ describe("Nairobi Street Rules: Special A♠, Double Requests, Counters, Free Q/
       "INVALID_REQUEST"
     );
 
-    // Special A♠ -> cannot spoof Ace as requested rank
     const specialA = expectAccepted(
       applyAction(state, {
         type: "PLAY_CARDS",
@@ -187,7 +181,6 @@ describe("Nairobi Street Rules: Special A♠, Double Requests, Counters, Free Q/
       rules: NAIROBI_STREET_RULES
     });
 
-    // 1 normal Ace -> strips rank, retains CLUBS, advances turn to p2 (no CHOOSING_SUIT)
     const counter1 = expectAccepted(
       applyAction(lockedState, {
         type: "PLAY_CARDS",
@@ -202,7 +195,6 @@ describe("Nairobi Street Rules: Special A♠, Double Requests, Counters, Free Q/
     expect(counter1.state.activeSuit).toBe("CLUBS");
     expect(counter1.state.currentPlayerIndex).toBe(1);
 
-    // p2 can now combo on CLUBS!
     const p2Combo = expectAccepted(
       applyAction(counter1.state, {
         type: "PLAY_CARDS",
@@ -214,7 +206,6 @@ describe("Nairobi Street Rules: Special A♠, Double Requests, Counters, Free Q/
     );
     expect(p2Combo.state.activeSuit).toBe("DIAMONDS");
 
-    // 2 normal Aces -> cancels lock and allows Suit-ONLY request (allowRankRequest: false)
     const counter2 = expectAccepted(
       applyAction(lockedState, {
         type: "PLAY_CARDS",
@@ -227,7 +218,6 @@ describe("Nairobi Street Rules: Special A♠, Double Requests, Counters, Free Q/
     expect(counter2.state.phase).toBe("CHOOSING_SUIT");
     expect(counter2.state.pendingSuitChoice?.allowRankRequest).toBe(false);
 
-    // 3 normal Aces -> cancels lock and allows full Double Request (allowRankRequest: true)
     const counter3 = expectAccepted(
       applyAction(lockedState, {
         type: "PLAY_CARDS",
@@ -258,7 +248,6 @@ describe("Nairobi Street Rules: Special A♠, Double Requests, Counters, Free Q/
       rules: NAIROBI_STREET_RULES
     });
 
-    // 1 Joker -> purely defensive (no bomb!), strips rank lock, keeps CLUBS
     const oneJoker = expectAccepted(
       applyAction(lockedState, {
         type: "PLAY_CARDS",
@@ -273,7 +262,6 @@ describe("Nairobi Street Rules: Special A♠, Double Requests, Counters, Free Q/
     expect(oneJoker.state.activeCardRequest).toBeNull();
     expect(oneJoker.state.activeSuit).toBe("CLUBS");
 
-    // 2 Jokers ending on BLACK -> nullifies entire lock, no bomb, opens BLACK (♣ or ♠)
     const twoJokers = expectAccepted(
       applyAction(lockedState, {
         type: "PLAY_CARDS",
@@ -288,7 +276,6 @@ describe("Nairobi Street Rules: Special A♠, Double Requests, Counters, Free Q/
     expect(twoJokers.state.activeCardRequest).toBeNull();
     expect(twoJokers.state.openColor).toBe("BLACK");
 
-    // p2 cannot play RED (5♥), CAN play any BLACK card (6♠ or 7♣)
     expectRejected(
       applyAction(twoJokers.state, {
         type: "PLAY_CARDS",
@@ -354,7 +341,6 @@ describe("Nairobi Street Rules: Special A♠, Double Requests, Counters, Free Q/
     );
     expect(chain.state.activeSuit).toBe("HEARTS");
 
-    // Opening any Q/8 on an unanswered Q/8
     const unansweredState = buildState({
       players: [
         { id: "p1", hand: ["8_DIAMONDS", "6_DIAMONDS", "4_CLUBS"] },
@@ -387,7 +373,6 @@ describe("Nairobi Street Rules: Special A♠, Double Requests, Counters, Free Q/
       rules: NAIROBI_STREET_RULES
     });
 
-    // Mixed single-turn bomb: 2♥ (matches 9♥) -> 3♠ -> JOKER_RED = +10!
     const s1 = expectAccepted(
       applyAction(state, {
         type: "PLAY_CARDS",
@@ -400,7 +385,6 @@ describe("Nairobi Street Rules: Special A♠, Double Requests, Counters, Free Q/
     expect(s1.state.pendingBomb?.drawCount).toBe(10);
     expect(s1.state.currentPlayerIndex).toBe(1);
 
-    // Branch 1: P2 plays off-suit K♦ (Kickback) -> returns +10 bomb back to P1
     const kickback = expectAccepted(
       applyAction(s1.state, {
         type: "PLAY_CARDS",
@@ -413,9 +397,8 @@ describe("Nairobi Street Rules: Special A♠, Double Requests, Counters, Free Q/
     expect(kickback.state.phase).toBe("AWAITING_BOMB_RESPONSE");
     expect(kickback.state.pendingBomb?.drawCount).toBe(10);
     expect(kickback.state.direction).toBe(-1);
-    expect(kickback.state.currentPlayerIndex).toBe(0); // back to p1!
+    expect(kickback.state.currentPlayerIndex).toBe(0);
 
-    // Branch 2: P2 plays off-suit J♣ (Self Jump) -> forwards +10 bomb to P3
     const selfJump = expectAccepted(
       applyAction(s1.state, {
         type: "PLAY_CARDS",
@@ -427,9 +410,8 @@ describe("Nairobi Street Rules: Special A♠, Double Requests, Counters, Free Q/
     );
     expect(selfJump.state.phase).toBe("AWAITING_BOMB_RESPONSE");
     expect(selfJump.state.pendingBomb?.drawCount).toBe(10);
-    expect(selfJump.state.currentPlayerIndex).toBe(2); // forwarded to p3!
+    expect(selfJump.state.currentPlayerIndex).toBe(2);
 
-    // Branch 3: P2 plays 1 normal Ace (A♥) -> cancels bomb cleanly, NO suit request
     const normalAceBlock = expectAccepted(
       applyAction(s1.state, {
         type: "PLAY_CARDS",
@@ -444,7 +426,6 @@ describe("Nairobi Street Rules: Special A♠, Double Requests, Counters, Free Q/
     expect(normalAceBlock.state.activeSuit).toBe("HEARTS");
     expect(normalAceBlock.state.currentPlayerIndex).toBe(2);
 
-    // Branch 4: P2 plays Special A♠ -> cancels bomb AND grants Suit-only request
     const specialAceBlock = expectAccepted(
       applyAction(s1.state, {
         type: "PLAY_CARDS",
@@ -456,6 +437,176 @@ describe("Nairobi Street Rules: Special A♠, Double Requests, Counters, Free Q/
     );
     expect(specialAceBlock.state.phase).toBe("CHOOSING_SUIT");
     expect(specialAceBlock.state.pendingSuitChoice?.allowRankRequest).toBe(false);
+  });
+
+  it("allows playing any bomb (2, 3, or Joker of any suit/color) on a top-card Joker in Nairobi Street", () => {
+    // 1. Settled top Joker (e.g. after someone absorbed a +5 bomb)
+    const settledJoker = buildState({
+      players: [
+        { id: "p1", hand: ["2_SPADES", "3_CLUBS", "JOKER_BLACK", "5_SPADES", "4_HEARTS"] },
+        { id: "p2", hand: ["6_CLUBS"] }
+      ],
+      discardPile: ["JOKER_RED"],
+      activeSuit: "HEARTS",
+      rules: NAIROBI_STREET_RULES
+    });
+
+    // Off-color non-bomb 5♠ is still rejected
+    expectRejected(
+      applyAction(settledJoker, {
+        type: "PLAY_CARDS",
+        actionId: "plain-offcolor",
+        expectedRevision: 0,
+        playerId: "p1",
+        cardIds: ["5_SPADES"]
+      }),
+      "TABLE_MISMATCH"
+    );
+
+    // Off-color 2♠ on Red Joker -> accepted & arms +2 bomb
+    const play2 = expectAccepted(
+      applyAction(settledJoker, {
+        type: "PLAY_CARDS",
+        actionId: "bomb-2-on-joker",
+        expectedRevision: 0,
+        playerId: "p1",
+        cardIds: ["2_SPADES"]
+      })
+    );
+    expect(play2.state.phase).toBe("AWAITING_BOMB_RESPONSE");
+    expect(play2.state.pendingBomb?.drawCount).toBe(2);
+    expect(play2.state.activeSuit).toBe("SPADES");
+
+    // Off-color 3♣ on Red Joker -> accepted & arms +3 bomb
+    const play3 = expectAccepted(
+      applyAction(settledJoker, {
+        type: "PLAY_CARDS",
+        actionId: "bomb-3-on-joker",
+        expectedRevision: 0,
+        playerId: "p1",
+        cardIds: ["3_CLUBS"]
+      })
+    );
+    expect(play3.state.phase).toBe("AWAITING_BOMB_RESPONSE");
+    expect(play3.state.pendingBomb?.drawCount).toBe(3);
+
+    // Opposite-color Joker on Red Joker -> accepted & arms +5 bomb
+    const playJoker = expectAccepted(
+      applyAction(settledJoker, {
+        type: "PLAY_CARDS",
+        actionId: "bomb-joker-on-joker",
+        expectedRevision: 0,
+        playerId: "p1",
+        cardIds: ["JOKER_BLACK"]
+      })
+    );
+    expect(playJoker.state.phase).toBe("AWAITING_BOMB_RESPONSE");
+    expect(playJoker.state.pendingBomb?.drawCount).toBe(5);
+
+    // Mixed bomb stack starting with off-color 2♠ -> 3♣ on Red Joker -> +5 bomb
+    const playMixedStack = expectAccepted(
+      applyAction(settledJoker, {
+        type: "PLAY_CARDS",
+        actionId: "bomb-mixed-on-joker",
+        expectedRevision: 0,
+        playerId: "p1",
+        cardIds: ["2_SPADES", "3_CLUBS"]
+      })
+    );
+    expect(playMixedStack.state.phase).toBe("AWAITING_BOMB_RESPONSE");
+    expect(playMixedStack.state.pendingBomb?.drawCount).toBe(5);
+
+    // 2. Also applies when a 2-Joker defense opened a color (openColor: RED, top: JOKER_RED)
+    const openColorJoker = buildState({
+      players: [
+        { id: "p1", hand: ["3_SPADES", "6_SPADES"] },
+        { id: "p2", hand: ["7_CLUBS"] }
+      ],
+      discardPile: ["JOKER_BLACK", "JOKER_RED"],
+      openColor: "RED",
+      activeSuit: "HEARTS",
+      rules: NAIROBI_STREET_RULES
+    });
+
+    const bombOnOpenColor = expectAccepted(
+      applyAction(openColorJoker, {
+        type: "PLAY_CARDS",
+        actionId: "bomb-on-open-joker",
+        expectedRevision: 0,
+        playerId: "p1",
+        cardIds: ["3_SPADES"]
+      })
+    );
+    expect(bombOnOpenColor.state.openColor).toBeNull();
+    expect(bombOnOpenColor.state.pendingBomb?.drawCount).toBe(3);
+
+    // 3. Also applies when responding to an active Joker bomb (+5 -> +7 via off-color 2♠)
+    const activeJokerBomb = buildState({
+      players: [
+        { id: "p1", hand: ["2_SPADES", "4_CLUBS"] },
+        { id: "p2", hand: ["7_CLUBS"] }
+      ],
+      discardPile: ["JOKER_RED"],
+      activeSuit: "HEARTS",
+      phase: "AWAITING_BOMB_RESPONSE",
+      pendingBomb: { drawCount: 5, lastRank: "JOKER", sourcePlayerId: "p2" },
+      rules: NAIROBI_STREET_RULES
+    });
+
+    const stackOnActiveJoker = expectAccepted(
+      applyAction(activeJokerBomb, {
+        type: "PLAY_CARDS",
+        actionId: "stack-2-on-active-joker",
+        expectedRevision: 0,
+        playerId: "p1",
+        cardIds: ["2_SPADES"]
+      })
+    );
+    expect(stackOnActiveJoker.state.pendingBomb?.drawCount).toBe(7);
+  });
+
+  it("restricts the top-card Joker open-bomb rule exclusively to Nairobi Street", () => {
+    const nonNairobiModes = [
+      ["CLASSIC_LOUNGE", CLASSIC_LOUNGE_RULES],
+      ["TOP_CARD_BLITZ", TOP_CARD_BLITZ_RULES],
+      ["SUDDEN_SINGLE", SUDDEN_SINGLE_RULES]
+    ] as const;
+
+    for (const [label, modeRules] of nonNairobiModes) {
+      expect(modeRules.allowAnyBombOnTopJoker).toBe(false);
+
+      const state = buildState({
+        players: [
+          { id: "p1", hand: ["2_SPADES", "3_CLUBS", "4_HEARTS"] },
+          { id: "p2", hand: ["6_CLUBS"] }
+        ],
+        discardPile: ["JOKER_RED"],
+        activeSuit: "HEARTS",
+        rules: modeRules
+      });
+
+      expectRejected(
+        applyAction(state, {
+          type: "PLAY_CARDS",
+          actionId: `reject-2-${label}`,
+          expectedRevision: 0,
+          playerId: "p1",
+          cardIds: ["2_SPADES"]
+        }),
+        "TABLE_MISMATCH"
+      );
+
+      expectRejected(
+        applyAction(state, {
+          type: "PLAY_CARDS",
+          actionId: `reject-3-${label}`,
+          expectedRevision: 0,
+          playerId: "p1",
+          cardIds: ["3_CLUBS"]
+        }),
+        "TABLE_MISMATCH"
+      );
+    }
   });
 
   it("requires suit/color match for K/J bomb redirects under SAME_RANK rules", () => {
@@ -485,7 +636,6 @@ describe("Nairobi Street Rules: Special A♠, Double Requests, Counters, Free Q/
       "MUST_RESPOND_TO_BOMB"
     );
 
-    // Matching K♥ redirects back to p2 even in 2-player game
     const okK = expectAccepted(
       applyAction(state, {
         type: "PLAY_CARDS",
@@ -521,7 +671,6 @@ describe("Nairobi Street Rules: Special A♠, Double Requests, Counters, Free Q/
     );
     expect(s1.state.pendingBomb?.drawCount).toBe(5);
 
-    // P2 stacks 3♠ then 2♦ -> top card is 2♦, so P3 only draws 2!
     const s2 = expectAccepted(
       applyAction(s1.state, {
         type: "PLAY_CARDS",
@@ -560,7 +709,6 @@ describe("Nairobi Street Rules: Special A♠, Double Requests, Counters, Free Q/
       rules: SUDDEN_SINGLE_RULES
     });
 
-    // Playing 2 cards to empty hand does NOT win under SINGLE_CARD_ONLY -> becomes cardless
     const res = expectAccepted(
       applyAction(state, {
         type: "PLAY_CARDS",

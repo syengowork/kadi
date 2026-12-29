@@ -28,63 +28,41 @@ import { AnimatePresence, motion } from "framer-motion";
 import { PauseCircle, WifiOff } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { SUIT_THEMES } from "@/components/cards/card-tokens";
-import type { CharacterSkinId } from "@/components/characters/character-skins";
+import { preloadCharacterModels } from "@/components/characters/OpponentCharacter3D";
 import {
-  KadiCameraIcon,
-  KadiExitIcon,
-  KadiGaugeIcon
-} from "@/components/icons/KadiIcons";
+  CHARACTER_SKINS,
+  type CharacterSkinId
+} from "@/components/characters/character-skins";
+import { KadiExitIcon } from "@/components/icons/KadiIcons";
 import { ArenaBottomConsole } from "@/components/table/ArenaBottomConsole";
 import { ArenaSettingsDrawer } from "@/components/table/ArenaSettingsDrawer";
 import { ArenaStageLayer } from "@/components/table/ArenaStageLayer";
 import { ArenaTopHud } from "@/components/table/ArenaTopHud";
-import { DirectionDiagnosticHud } from "@/components/table/DirectionDiagnosticHud";
 import { DynamicRulesModal } from "@/components/table/DynamicRulesModal";
-import {
-  type ActivityFeedEntry,
-  GameActivityFeed,
-  buildActivityEntries
-} from "@/components/table/GameActivityFeed";
 import { IOSFullscreenModal } from "@/components/table/IOSFullscreenModal";
-import { MobileOrientationPrompt } from "@/components/table/MobileOrientationPrompt";
 import { RoundOverModal } from "@/components/table/RoundOverModal";
-import { SuitRequestPicker } from "@/components/table/SuitRequestPicker";
-import {
-  PerfStatsHUD,
-  type RenderPerfStats,
-  type WebGLContextActions,
-  detectWebGLSupport
-} from "@/components/three/PerformanceMonitor3D";
+import { ArenaCenterOverlays } from "@/components/table/arena/components/ArenaCenterOverlays";
+import { useArenaPresentation } from "@/components/table/arena/hooks/useArenaPresentation";
+import { useArenaStageLifecycle } from "@/components/table/arena/hooks/useArenaStageLifecycle";
+import { PerfStatsHUD } from "@/components/three/PerformanceMonitor3D";
 import { useArenaFovGestures } from "@/hooks/useArenaFovGestures";
 import { useArenaKeyboard } from "@/hooks/useArenaKeyboard";
-import { useArenaPreferences } from "@/hooks/useArenaPreferences";
+import {
+  type ArenaRenderMode,
+  useArenaPreferences
+} from "@/hooks/useArenaPreferences";
 import { useArenaViewport } from "@/hooks/useArenaViewport";
-import { useCharacterAnimation } from "@/hooks/useCharacterAnimation";
 import { useMobileOrientation } from "@/hooks/useMobileOrientation";
 import type {
   MultiplayerConnectionStatus,
   MultiplayerLiveEvent
 } from "@/hooks/useMultiplayerRoom";
-import {
-  type ArenaCalloutCue,
-  type FlyingCardCue,
-  type TableShockwaveCue,
-  buildPresentationDirective
-} from "@/lib/animation-director";
 import { audioDirector } from "@/lib/audio-director";
 import {
   preloadCardTextures,
-  resetCardTextureCacheForContextRestore,
   warmCardHttpCache
 } from "@/lib/card-texture-cache";
 import { HAND_SORT_ORDER, sortPlayerHand } from "@/lib/hand-sort";
-
-interface ReactionBubble {
-  readonly id: number;
-  readonly playerId: string;
-  readonly playerName: string;
-  readonly emoji: string;
-}
 
 const BASE_VALIDATION_TEMPLATE: InternalGameState = createGame({
   players: [
@@ -129,7 +107,8 @@ function buildClientValidationState(
     hand: p.id === localPlayerId ? [...localHand] : [],
     isConnected: p.isConnected,
     isCardless: p.isCardless,
-    hasDeclaredKadi: p.hasDeclaredKadi
+    hasDeclaredKadi: p.hasDeclaredKadi,
+    hasTakenTurn: p.hasTakenTurn
   }));
 
   const currentIdx = Math.max(
@@ -210,11 +189,18 @@ export function OnlineKadiArena({
   const { prefs, updatePrefs } = useArenaPreferences();
   const viewport = useArenaViewport();
 
-  const [webglAvailable] = useState<boolean>(() => detectWebGLSupport());
-  const [webglLost, setWebglLost] = useState<boolean>(false);
-  const [canvasMountKey, setCanvasMountKey] = useState<number>(1);
-  const [perfStats, setPerfStats] = useState<RenderPerfStats | null>(null);
-  const [showLowFpsPrompt, setShowLowFpsPrompt] = useState<boolean>(false);
+  const stage = useArenaStageLifecycle({
+    renderMode: prefs.renderMode,
+    onChangeRenderMode: useCallback(
+      (renderMode: ArenaRenderMode) => updatePrefs({ renderMode }),
+      [updatePrefs]
+    )
+  });
+
+  const presentation = useArenaPresentation({
+    reducedMotion: prefs.reducedMotion,
+    isIntroActive: false
+  });
 
   const [rawSelectedCardIds, setRawSelectedCardIds] = useState<string[]>([]);
   const [declareKadiOnPlay, setDeclareKadiOnPlay] = useState<boolean>(false);
@@ -223,14 +209,12 @@ export function OnlineKadiArena({
   );
   const [errorToast, setErrorToast] = useState<string | null>(null);
 
-  // Settings, camera, diagnostics & exit modal state
+  // Settings, diagnostics & exit confirmation state
   const [showSettings, setShowSettings] = useState<boolean>(false);
   const [showRulesModal, setShowRulesModal] = useState<boolean>(false);
   const [showExitConfirm, setShowExitConfirm] = useState<boolean>(false);
-  const [inspectCamera, setInspectCamera] = useState<boolean>(false);
   const [showDirectionDebug, setShowDirectionDebug] = useState<boolean>(false);
 
-  const { cuesByPlayer, triggerFromEvents, clearCues } = useCharacterAnimation();
   const [discardState, setDiscardState] = useState<{
     readonly revision: number;
     readonly cards: readonly Card[];
@@ -238,31 +222,17 @@ export function OnlineKadiArena({
     revision: publicSync.publicView.revision,
     cards: [publicSync.publicView.topDiscard as unknown as Card]
   }));
-  const [activityEntries, setActivityEntries] = useState<
-    readonly ActivityFeedEntry[]
-  >([]);
-  const [flyingCards, setFlyingCards] = useState<readonly FlyingCardCue[]>([]);
-  const [shockwaves, setShockwaves] = useState<readonly TableShockwaveCue[]>([]);
-  const [callout, setCallout] = useState<ArenaCalloutCue | null>(null);
-  const [shakeState, setShakeState] = useState<{ token: number; intensity: number }>({
-    token: 0,
-    intensity: 0
-  });
-  const [reactions, setReactions] = useState<readonly ReactionBubble[]>([]);
   const [roundDurationSec, setRoundDurationSec] = useState<number>(0);
 
   const arenaRootRef = useRef<HTMLDivElement | null>(null);
-  const contextActionsRef = useRef<WebGLContextActions | null>(null);
-  const reactionSeqRef = useRef<number>(1);
-  const reactionTimersRef = useRef<Set<number>>(new Set());
   const roundStartedAtRef = useRef<number>(0);
   const prevIsLocalTurnRef = useRef<boolean>(false);
   const lastDrawTapRef = useRef<number>(0);
   const resumeGuardUntilRef = useRef<number>(0);
 
-  const use3DRenderer = webglAvailable && prefs.renderMode === "3D";
   const publicView = publicSync.publicView as unknown as PublicGameView;
   const localHand = privateSync.privateView.hand as unknown as readonly Card[];
+  const isConnected = connectionStatus === "CONNECTED";
   const isHost = lobbyState.hostPlayerId === localPlayerId;
   const otherConnectedHumans = lobbyState.seats.some(
     (s) =>
@@ -271,15 +241,18 @@ export function OnlineKadiArena({
       s.connectionStatus === "CONNECTED"
   );
 
-  const handleOrientationNotice = useCallback((title: string, subtitle: string) => {
-    setCallout({
-      id: `orient-${Date.now()}`,
-      title,
-      subtitle,
-      tone: "emerald",
-      createdAtMs: performance.now()
-    });
-  }, []);
+  const handleOrientationNotice = useCallback(
+    (title: string, subtitle: string) => {
+      presentation.showCallout({
+        id: `orient-${Date.now()}`,
+        title,
+        subtitle,
+        tone: "emerald",
+        createdAtMs: performance.now()
+      });
+    },
+    [presentation]
+  );
 
   const orientation = useMobileOrientation({
     preference: prefs.mobileOrientation,
@@ -293,6 +266,7 @@ export function OnlineKadiArena({
     orientation.openIosFullscreenGuide();
   }, [orientation]);
 
+  // Filter staged selections against authoritative server hand so reconnects never leave stale IDs
   const selectedCardIds = useMemo(() => {
     if (rawSelectedCardIds.length === 0) return rawSelectedCardIds;
     const handIds = new Set(localHand.map((c) => c.id));
@@ -313,20 +287,25 @@ export function OnlineKadiArena({
       }
     };
     document.addEventListener("visibilitychange", handleVisibility);
-
-    const timers = reactionTimersRef.current;
     return () => {
       document.removeEventListener("visibilitychange", handleVisibility);
-      for (const id of timers) {
-        window.clearTimeout(id);
-      }
-      timers.clear();
     };
   }, []);
 
+  useEffect(() => {
+    if (!errorToast) return;
+    const timer = window.setTimeout(() => setErrorToast(null), 2600);
+    return () => window.clearTimeout(timer);
+  }, [errorToast]);
+
   useArenaFovGestures({
     containerRef: arenaRootRef,
-    enabled: use3DRenderer,
+    enabled:
+      stage.use3DRenderer &&
+      !showSettings &&
+      !showRulesModal &&
+      !showExitConfirm &&
+      !orientation.showIosFullscreenGuide,
     currentFov: prefs.targetFov,
     onChangeFov: (nextFov) => updatePrefs({ targetFov: nextFov })
   });
@@ -349,10 +328,27 @@ export function OnlineKadiArena({
   const playerSkins = useMemo<Readonly<Record<string, CharacterSkinId>>>(() => {
     const map: Record<string, CharacterSkinId> = {};
     for (const seat of lobbyState.seats) {
-      map[seat.playerId] = seat.skinId as SharedCharacterSkinId;
+      map[seat.playerId] =
+        seat.skinId in CHARACTER_SKINS
+          ? (seat.skinId as CharacterSkinId)
+          : "nairobi_gold";
     }
     return map;
   }, [lobbyState.seats]);
+
+  const seatedSkinKey = useMemo(() => {
+    const unique = Array.from(new Set(Object.values(playerSkins))).sort();
+    return unique.join(",");
+  }, [playerSkins]);
+
+  // Lazy-preload only the GLB(s) actually equipped at this online table
+  useEffect(() => {
+    if (!stage.use3DRenderer) return;
+    const skinIds = seatedSkinKey
+      ? (seatedSkinKey.split(",") as CharacterSkinId[])
+      : undefined;
+    preloadCharacterModels(skinIds);
+  }, [seatedSkinKey, stage.use3DRenderer]);
 
   const visibleDiscardCards = useMemo(() => {
     if (publicView.revision < discardState.revision) {
@@ -366,20 +362,22 @@ export function OnlineKadiArena({
   }, [discardState, publicView.revision, publicView.topDiscard]);
 
   useEffect(() => {
-    if (use3DRenderer) {
+    if (stage.use3DRenderer) {
       preloadCardTextures([...visibleDiscardCards, ...localHand]);
     }
-  }, [visibleDiscardCards, localHand, use3DRenderer]);
+  }, [visibleDiscardCards, localHand, stage.use3DRenderer]);
 
   const liveCtxRef = useRef({
     playerMaps,
     totalPlayers: rotatedPlayers.length,
     activeSuit: publicView.activeSuit,
-    reducedMotion: prefs.reducedMotion,
-    use3DRenderer,
+    use3DRenderer: stage.use3DRenderer,
     localPlayerId,
-    triggerFromEvents,
-    clearCues
+    presentEvents: presentation.presentEvents,
+    pushReactionBubble: presentation.pushReactionBubble,
+    showCallout: presentation.showCallout,
+    resetPresentation: presentation.resetPresentation,
+    resetForNewMatch: stage.resetForNewMatch
   });
 
   useEffect(() => {
@@ -387,21 +385,25 @@ export function OnlineKadiArena({
       playerMaps,
       totalPlayers: rotatedPlayers.length,
       activeSuit: publicView.activeSuit,
-      reducedMotion: prefs.reducedMotion,
-      use3DRenderer,
+      use3DRenderer: stage.use3DRenderer,
       localPlayerId,
-      triggerFromEvents,
-      clearCues
+      presentEvents: presentation.presentEvents,
+      pushReactionBubble: presentation.pushReactionBubble,
+      showCallout: presentation.showCallout,
+      resetPresentation: presentation.resetPresentation,
+      resetForNewMatch: stage.resetForNewMatch
     };
   }, [
-    clearCues,
     localPlayerId,
     playerMaps,
-    prefs.reducedMotion,
+    presentation.presentEvents,
+    presentation.pushReactionBubble,
+    presentation.resetPresentation,
+    presentation.showCallout,
     publicView.activeSuit,
     rotatedPlayers.length,
-    triggerFromEvents,
-    use3DRenderer
+    stage.resetForNewMatch,
+    stage.use3DRenderer
   ]);
 
   useEffect(() => {
@@ -411,13 +413,12 @@ export function OnlineKadiArena({
       switch (liveEvent.type) {
         case "ROUND_RESET":
           roundStartedAtRef.current = performance.now();
-          ctx.clearCues();
+          ctx.resetPresentation();
+          ctx.resetForNewMatch();
           setDiscardState({ revision: 0, cards: [liveEvent.topDiscard] });
-          setActivityEntries([]);
           setRawSelectedCardIds([]);
           setDeclareKadiOnPlay(false);
-          setFlyingCards([]);
-          setShockwaves([]);
+          setErrorToast(null);
           setRoundDurationSec(0);
           setShowExitConfirm(false);
           break;
@@ -426,18 +427,6 @@ export function OnlineKadiArena({
           const msg = liveEvent.payload;
           const events = msg.events as unknown as readonly DomainEvent[];
           const now = performance.now();
-
-          audioDirector.playFromEvents(events);
-          ctx.triggerFromEvents(events);
-
-          const newEntries = buildActivityEntries(
-            events,
-            ctx.playerMaps.idToName,
-            ctx.playerMaps.idToIndex
-          );
-          if (newEntries.length > 0) {
-            setActivityEntries((prev) => [...prev.slice(-16), ...newEntries]);
-          }
 
           const playedCards: Card[] = [];
           let roundEnded = false;
@@ -466,54 +455,33 @@ export function OnlineKadiArena({
           if (msg.actorPlayerId === ctx.localPlayerId) {
             setRawSelectedCardIds([]);
             setDeclareKadiOnPlay(false);
-            setDraftRequestSuit(ctx.activeSuit);
+            const lastPlayed = playedCards[playedCards.length - 1];
+            setDraftRequestSuit(
+              lastPlayed !== undefined && !isJokerCard(lastPlayed)
+                ? lastPlayed.suit
+                : ctx.activeSuit
+            );
           }
 
-          const directive = buildPresentationDirective({
+          ctx.presentEvents({
             events,
             playerIdToIndex: ctx.playerMaps.idToIndex,
             playerIdToName: ctx.playerMaps.idToName,
+            localPlayerId: ctx.localPlayerId,
             totalPlayers: ctx.totalPlayers,
             activeSuit: ctx.activeSuit,
-            reducedMotion: ctx.reducedMotion,
+            use3DRenderer: ctx.use3DRenderer,
+            spawnBotReactions: false,
             nowMs: now
           });
-
-          if (ctx.use3DRenderer && directive.flyingCards.length > 0) {
-            setFlyingCards((prev) => [...prev.slice(-10), ...directive.flyingCards]);
-          }
-          if (ctx.use3DRenderer && directive.shockwaves.length > 0) {
-            setShockwaves((prev) => [...prev.slice(-4), ...directive.shockwaves]);
-          }
-          if (directive.callout !== null) {
-            setCallout(directive.callout);
-          }
-          if (ctx.use3DRenderer && directive.cameraShake > 0) {
-            setShakeState((prev) => ({
-              token: prev.token + 1,
-              intensity: directive.cameraShake
-            }));
-          }
           break;
         }
 
         case "PLAYER_REACTION": {
           const msg = liveEvent.payload;
-          reactionSeqRef.current += 1;
-          const id = reactionSeqRef.current;
           const playerName = ctx.playerMaps.idToName.get(msg.playerId) ?? "Player";
-
-          setReactions((prev) => [
-            ...prev.slice(-4),
-            { id, playerId: msg.playerId, playerName, emoji: msg.emoji }
-          ]);
+          ctx.pushReactionBubble(msg.playerId, playerName, msg.emoji);
           audioDirector.play("card-flick");
-
-          const timerId = window.setTimeout(() => {
-            reactionTimersRef.current.delete(timerId);
-            setReactions((prev) => prev.filter((r) => r.id !== id));
-          }, 2100);
-          reactionTimersRef.current.add(timerId);
           break;
         }
 
@@ -524,7 +492,7 @@ export function OnlineKadiArena({
             setRawSelectedCardIds([]);
             setDeclareKadiOnPlay(false);
           }
-          setCallout({
+          ctx.showCallout({
             id: `timeout-${msg.committedRevision}`,
             title: "TIME EXPIRED",
             subtitle: `${who} auto-${msg.autoAction === "CHOOSE_SUIT" ? "selected suit" : "drew"}`,
@@ -542,32 +510,6 @@ export function OnlineKadiArena({
     });
   }, [subscribeLiveEvents]);
 
-  useEffect(() => {
-    if (flyingCards.length === 0 && shockwaves.length === 0) return;
-    const timer = window.setTimeout(() => {
-      const now = performance.now();
-      setFlyingCards((prev) =>
-        prev.filter((c) => now - c.startedAtMs < c.delayMs + c.durationMs + 150)
-      );
-      setShockwaves((prev) =>
-        prev.filter((w) => now - w.startedAtMs < w.durationMs + 150)
-      );
-    }, 900);
-    return () => window.clearTimeout(timer);
-  }, [flyingCards, shockwaves]);
-
-  useEffect(() => {
-    if (!callout) return;
-    const timer = window.setTimeout(() => setCallout(null), 1950);
-    return () => window.clearTimeout(timer);
-  }, [callout]);
-
-  useEffect(() => {
-    if (!errorToast) return;
-    const timer = window.setTimeout(() => setErrorToast(null), 2600);
-    return () => window.clearTimeout(timer);
-  }, [errorToast]);
-
   const { state: validationState, localPlayer } = useMemo(
     () => buildClientValidationState(publicView, localHand, localPlayerId),
     [publicView, localHand, localPlayerId]
@@ -580,7 +522,8 @@ export function OnlineKadiArena({
     publicView.pendingSuitChoice?.playerId === localPlayerId;
   const allowRankRequest =
     canLocalChooseSuit && publicView.pendingSuitChoice?.allowRankRequest === true;
-  const canLocalDeclareNow = privateSync.privateView.canDeclareKadiNow;
+  const canLocalDeclareNow =
+    isConnected && privateSync.privateView.canDeclareKadiNow;
 
   useEffect(() => {
     if (isLocalTurn && !prevIsLocalTurnRef.current && publicView.revision > 0) {
@@ -636,8 +579,12 @@ export function OnlineKadiArena({
 
   const requestableHandCards = useMemo(() => {
     return localHand.filter(
-      (card): card is typeof card & { readonly rank: RequestableRank; readonly suit: Suit } =>
-        !isJokerCard(card) && isRequestableRank(card.rank)
+      (
+        card
+      ): card is typeof card & {
+        readonly rank: RequestableRank;
+        readonly suit: Suit;
+      } => !isJokerCard(card) && isRequestableRank(card.rank)
     );
   }, [localHand]);
 
@@ -683,18 +630,40 @@ export function OnlineKadiArena({
     suitTheme.symbol
   ]);
 
-  const handleToggleCard = (cardId: string) => {
+  const handleToggleCard = useCallback((cardId: string) => {
     audioDirector.unlock();
     audioDirector.play("card-flick");
-    setRawSelectedCardIds((prev) =>
-      prev.includes(cardId) ? prev.filter((id) => id !== cardId) : [...prev, cardId]
-    );
-  };
+    setRawSelectedCardIds((prev) => {
+      const next = prev.includes(cardId)
+        ? prev.filter((id) => id !== cardId)
+        : [...prev, cardId];
+      if (next.length === 0) {
+        setDeclareKadiOnPlay(false);
+      }
+      return next;
+    });
+  }, []);
+
+  const handleClearSelection = useCallback(() => {
+    setRawSelectedCardIds([]);
+    setDeclareKadiOnPlay(false);
+  }, []);
 
   const handlePlaySelected = useCallback(() => {
     const now = performance.now();
     if (now < resumeGuardUntilRef.current) return;
-    if (!isLocalTurn || canLocalChooseSuit || selectedCardIds.length === 0) return;
+    if (!isConnected) {
+      setErrorToast("Reconnecting to your seat...");
+      return;
+    }
+    if (
+      !isLocalTurn ||
+      canLocalChooseSuit ||
+      selectedCardIds.length === 0 ||
+      (liveValidation !== null && !liveValidation.ok)
+    ) {
+      return;
+    }
     audioDirector.unlock();
     onPlayCards(
       selectedCardIds,
@@ -703,7 +672,9 @@ export function OnlineKadiArena({
   }, [
     canLocalChooseSuit,
     declareKadiOnPlay,
+    isConnected,
     isLocalTurn,
+    liveValidation,
     onPlayCards,
     remainingHandQualifiesKadi,
     selectedCardIds
@@ -712,33 +683,59 @@ export function OnlineKadiArena({
   const handleDrawCard = useCallback(() => {
     const now = performance.now();
     if (now < resumeGuardUntilRef.current) return;
+    if (!isConnected) {
+      setErrorToast("Reconnecting to your seat...");
+      return;
+    }
     if (!isLocalTurn || canLocalChooseSuit) return;
     if (now - lastDrawTapRef.current < 260) return;
     lastDrawTapRef.current = now;
     audioDirector.unlock();
     onDrawCard();
-  }, [canLocalChooseSuit, isLocalTurn, onDrawCard]);
+  }, [canLocalChooseSuit, isConnected, isLocalTurn, onDrawCard]);
 
   const handleChooseSuit = useCallback(
-    (suit: Suit, rank: RequestableRank | null) => {
+    (suit: Suit, rank: RequestableRank | null = null) => {
       if (!canLocalChooseSuit) return;
+      if (!isConnected) {
+        setErrorToast("Reconnecting to your seat...");
+        return;
+      }
       audioDirector.unlock();
       onChooseSuit(suit, rank);
     },
-    [canLocalChooseSuit, onChooseSuit]
+    [canLocalChooseSuit, isConnected, onChooseSuit]
+  );
+
+  const handleSelect3DTotem = useCallback(
+    (suit: Suit) => {
+      if (allowRankRequest) {
+        audioDirector.unlock();
+        audioDirector.play("card-flick");
+        setDraftRequestSuit(suit);
+      } else {
+        handleChooseSuit(suit, null);
+      }
+    },
+    [allowRankRequest, handleChooseSuit]
   );
 
   const handleDeclareKadi = useCallback(() => {
+    if (!isConnected) {
+      setErrorToast("Reconnecting to your seat...");
+      return;
+    }
     audioDirector.unlock();
     onDeclareKadi();
-  }, [onDeclareKadi]);
+  }, [isConnected, onDeclareKadi]);
 
   const handleSendReaction = useCallback(
     (emoji: string) => {
+      if (!isConnected) return;
       audioDirector.unlock();
       onSendReaction(emoji as ReactionEmoji);
     },
-    [onSendReaction]
+    [isConnected, onSendReaction]
   );
 
   const handleCycleHandSort = useCallback(() => {
@@ -753,10 +750,11 @@ export function OnlineKadiArena({
   useArenaKeyboard({
     isSetupOpen: showExitConfirm || orientation.showIosFullscreenGuide,
     isIntroPlaying: false,
-    isLocalTurn,
-    canLocalChooseSuit,
+    isLocalTurn: isLocalTurn && isConnected,
+    canLocalChooseSuit: canLocalChooseSuit && isConnected,
     canLocalDeclareNow,
-    canPlaySelected: selectedCardIds.length > 0 && liveValidation?.ok === true,
+    canPlaySelected:
+      isConnected && selectedCardIds.length > 0 && liveValidation?.ok === true,
     hasSelectedCards: selectedCardIds.length > 0,
     showRulesModal,
     showSettings:
@@ -773,7 +771,7 @@ export function OnlineKadiArena({
       }
     },
     onSkipIntro: () => {},
-    onClearSelection: () => setRawSelectedCardIds([]),
+    onClearSelection: handleClearSelection,
     onPlaySelected: handlePlaySelected,
     onDraw: handleDrawCard,
     onDeclareKadi: handleDeclareKadi,
@@ -784,14 +782,6 @@ export function OnlineKadiArena({
     lobbyState.preset === "CUSTOM"
       ? `Online ${lobbyState.inviteCode}`
       : `${GAME_MODE_PRESETS[lobbyState.preset].name} · ${lobbyState.inviteCode}`;
-
-  const handleRetry3D = useCallback(() => {
-    resetCardTextureCacheForContextRestore();
-    setWebglLost(false);
-    setPerfStats(null);
-    updatePrefs({ renderMode: "3D" });
-    setCanvasMountKey((k) => k + 1);
-  }, [updatePrefs]);
 
   const handleSelectSkinOnline = useCallback(
     (skinId: CharacterSkinId) => {
@@ -809,22 +799,22 @@ export function OnlineKadiArena({
       className="fixed inset-x-0 top-[var(--arena-top,0px)] flex h-[var(--arena-vh,100dvh)] w-full flex-col overflow-hidden bg-[#06080D] text-[#E8E0D1] select-none"
     >
       <ArenaStageLayer
-        use3DRenderer={use3DRenderer}
-        webglAvailable={webglAvailable}
-        webglLost={webglLost}
-        canvasMountKey={canvasMountKey}
+        use3DRenderer={stage.use3DRenderer}
+        webglAvailable={stage.webglAvailable}
+        webglLost={stage.webglLost}
+        canvasMountKey={stage.canvasMountKey}
         highQuality={prefs.highQuality}
         reducedMotion={prefs.reducedMotion}
         targetFov={prefs.targetFov}
         hologramMode={prefs.hologramMode}
-        inspectCamera={inspectCamera}
+        inspectCamera={stage.inspectCamera}
         monitorEnabled={prefs.showPerfMonitor}
-        contextActionsRef={contextActionsRef}
-        shakeState={shakeState}
+        contextActionsRef={stage.contextActionsRef}
+        shakeState={presentation.shakeState}
         accentColor={accentColor}
         players={rotatedPlayers}
         playerSkins={playerSkins}
-        characterCues={cuesByPlayer}
+        characterCues={presentation.cuesByPlayer}
         localPlayerId={localPlayerId}
         visualActivePlayerId={publicView.currentPlayerId}
         winnerId={publicView.winnerId}
@@ -839,46 +829,41 @@ export function OnlineKadiArena({
         openColor={publicView.openColor}
         choosingSuit={publicView.phase === "CHOOSING_SUIT"}
         hideOpponentHands={false}
-        isLocalTurn={isLocalTurn}
-        canLocalSelectSuit={canLocalChooseSuit}
-        flyingCards={flyingCards}
-        shockwaves={shockwaves}
-        onDrawClick={isLocalTurn && !canLocalChooseSuit ? handleDrawCard : undefined}
-        onSelectSuit={(suit) =>
-          allowRankRequest ? setDraftRequestSuit(suit) : handleChooseSuit(suit, null)
+        isLocalTurn={isLocalTurn && isConnected}
+        canLocalSelectSuit={canLocalChooseSuit && isConnected}
+        flyingCards={presentation.flyingCards}
+        shockwaves={presentation.shockwaves}
+        onDrawClick={
+          isLocalTurn && !canLocalChooseSuit && isConnected
+            ? handleDrawCard
+            : undefined
         }
-        onContextLost={() => {
-          setWebglLost(true);
-          setPerfStats(null);
-        }}
-        onContextRestored={() => {
-          setWebglLost(false);
-          setCanvasMountKey((k) => k + 1);
-        }}
-        onStatsUpdate={setPerfStats}
-        onAutoDowngradeQuality={() => setShowLowFpsPrompt(true)}
-        onRetry3D={handleRetry3D}
-        onRestore3D={() => {
-          const restored = contextActionsRef.current?.simulateRestoreContext() ?? false;
-          if (!restored) handleRetry3D();
-        }}
-        onSwitchTo2D={() => {
-          setWebglLost(false);
-          setShowLowFpsPrompt(false);
-          updatePrefs({ renderMode: "2D" });
-        }}
+        onSelectSuit={handleSelect3DTotem}
+        onContextLost={stage.handleWebGLContextLost}
+        onContextRestored={stage.handleWebGLContextRestored}
+        onStatsUpdate={stage.setPerfStats}
+        onAutoDowngradeQuality={stage.handleLowFpsDetected}
+        onRetry3D={stage.handleRetry3DEngine}
+        onRestore3D={stage.handleRestoreOrRemount3D}
+        onSwitchTo2D={stage.handleSwitchTo2D}
       />
 
       {connectionStatus === "RECONNECTING" && (
-        <div className="pointer-events-none fixed inset-x-0 top-14 z-40 flex justify-center px-4">
-          <div className="inline-flex items-center gap-2 rounded-md border border-amber-400/60 bg-amber-950/90 px-3.5 py-1.5 text-xs font-bold text-amber-200 shadow-2xl backdrop-blur-md">
-            <WifiOff className="h-3.5 w-3.5 animate-pulse" />
+        <div
+          role="status"
+          aria-live="polite"
+          className="pointer-events-none fixed inset-x-0 top-14 z-40 flex justify-center px-4"
+        >
+          <div className="inline-flex items-center gap-2 rounded-md border border-amber-400/60 bg-amber-950/92 px-3.5 py-1.5 text-xs font-bold text-amber-200 shadow-2xl">
+            <WifiOff
+              className={`h-3.5 w-3.5 ${prefs.reducedMotion ? "" : "animate-pulse"}`}
+            />
             Connection interrupted — reconnecting to your seat...
           </div>
         </div>
       )}
 
-      {/* Minimalist Top HUD (Top-Left Squad Roster + Top-Right Stopwatch & Feature-Detected Controls) */}
+      {/* Minimalist Top HUD (Top-Left Squad Roster + Top-Right Stopwatch & Controls) */}
       <ArenaTopHud
         players={rotatedPlayers}
         localPlayerId={localPlayerId}
@@ -897,25 +882,24 @@ export function OnlineKadiArena({
         serverClockOffsetMs={serverClockOffsetMs}
         isLocalTurn={isLocalTurn}
         perfMonitorSlot={
-          use3DRenderer && prefs.showPerfMonitor && !showSettings ? (
+          stage.use3DRenderer && prefs.showPerfMonitor && !showSettings ? (
             <PerfStatsHUD
-              stats={perfStats}
+              stats={stage.perfStats}
               highQuality={prefs.highQuality}
-              activeAnimations={flyingCards.length + shockwaves.length}
+              activeAnimations={
+                presentation.flyingCards.length + presentation.shockwaves.length
+              }
               onToggleQuality={() => {
                 const nextQuality = !prefs.highQuality;
                 updatePrefs({ highQuality: nextQuality });
                 if (!nextQuality) {
-                  setShowLowFpsPrompt(false);
+                  stage.dismissLowFpsPrompt();
                 }
               }}
-              onSimulateContextLoss={() => {
-                contextActionsRef.current?.simulateLoseContext();
-              }}
-              onSwitchTo2D={() => {
-                setShowLowFpsPrompt(false);
-                updatePrefs({ renderMode: "2D" });
-              }}
+              onSimulateContextLoss={() =>
+                stage.handleSimulateContextLoss(setErrorToast)
+              }
+              onSwitchTo2D={stage.handleSwitchTo2D}
             />
           ) : null
         }
@@ -940,9 +924,9 @@ export function OnlineKadiArena({
         prefs={prefs}
         activePreset={lobbyState.preset}
         rules={publicView.rules}
-        webglAvailable={webglAvailable}
-        use3DRenderer={use3DRenderer}
-        inspectCamera={inspectCamera}
+        webglAvailable={stage.webglAvailable}
+        use3DRenderer={stage.use3DRenderer}
+        inspectCamera={stage.inspectCamera}
         showDirectionDebug={showDirectionDebug}
         isFullscreen={orientation.isFullscreenElement}
         canFullscreen={orientation.canRequestFullscreen}
@@ -955,7 +939,7 @@ export function OnlineKadiArena({
         }
         onUpdatePrefs={updatePrefs}
         onSelectSkin={handleSelectSkinOnline}
-        onToggleInspectCamera={() => setInspectCamera((v) => !v)}
+        onToggleInspectCamera={stage.toggleInspectCamera}
         onToggleDirectionDebug={() => setShowDirectionDebug((d) => !d)}
         onChangeOrientation={
           orientation.canRequestOrientationLock
@@ -965,173 +949,60 @@ export function OnlineKadiArena({
         onToggleFullscreen={() => void orientation.toggleFullscreen()}
       />
 
-      {/* Open Center Stage (Unobstructed Table View + Twitch-Style Bottom-Left Feed) */}
-      <div
-        className={[
-          "pointer-events-none relative z-20 flex flex-1 flex-col items-center justify-start",
-          viewport.isCompactLandscape ? "gap-1 px-2" : "gap-1.5 px-3 md:px-4"
-        ].join(" ")}
-      >
-        <GameActivityFeed
-          entries={activityEntries}
-          open={prefs.showActivityFeed}
-          pendingBombCount={pendingBombCount}
-          activeCardRequest={publicView.activeCardRequest}
-          openColor={publicView.openColor}
-          activeSuit={publicView.activeSuit}
-          reducedMotion={prefs.reducedMotion}
-          compact={viewport.isCompactLandscape}
-          ultraCompact={viewport.isUltraCompactLandscape}
-        />
-
-        {/* Player-Choice Low-FPS Advisory Banner (never forces LOW-FX silently) */}
-        <AnimatePresence>
-          {use3DRenderer && prefs.highQuality && showLowFpsPrompt && (
-            <motion.div
-              role="status"
-              initial={prefs.reducedMotion ? false : { opacity: 0, y: -8 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={prefs.reducedMotion ? undefined : { opacity: 0, y: -8 }}
-              className="pointer-events-auto flex max-w-[92vw] flex-wrap items-center justify-center gap-2 rounded-lg border border-amber-400/50 bg-[#0E1219]/92 px-3 py-1.5 text-[11px] shadow-2xl backdrop-blur-md"
-            >
-              <span className="inline-flex items-center gap-1.5 font-semibold text-amber-200">
-                <KadiGaugeIcon className="h-3.5 w-3.5 text-amber-300" />
-                Low FPS on High Graphics.
-              </span>
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => {
-                    updatePrefs({ highQuality: false });
-                    setShowLowFpsPrompt(false);
-                    setCallout({
-                      id: `low-fx-${Date.now()}`,
-                      title: "LOW-FX ENABLED",
-                      subtitle: "Switch back to High anytime in Settings",
-                      tone: "cyan",
-                      createdAtMs: performance.now()
-                    });
-                  }}
-                  className="rounded bg-[#C49A52] px-2 py-0.5 text-[10px] font-black text-neutral-950 transition hover:bg-[#E6C987]"
-                >
-                  Low-FX
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setShowLowFpsPrompt(false)}
-                  className="rounded border border-white/15 bg-black/45 px-2 py-0.5 text-[10px] font-bold text-neutral-200 transition hover:border-[#E6C987] hover:text-white"
-                >
-                  Keep High
-                </button>
-              </div>
-            </motion.div>
-          )}
-        </AnimatePresence>
-
-        {/* Non-Blocking Mobile Rotation Prompt */}
-        <MobileOrientationPrompt
-          open={orientation.needsManualRotate}
-          targetOrientation={orientation.targetOrientation}
-          reducedMotion={prefs.reducedMotion}
-          onSwitchToAuto={() =>
-            void orientation.applyOrientationPreference("AUTO")
-          }
-          onDismiss={orientation.dismissRotatePrompt}
-        />
-
-        {/* Quick 1-Tap Re-Lock Control when Orbit Inspect Camera is active */}
-        {use3DRenderer && inspectCamera && (
-          <button
-            type="button"
-            onClick={() => setInspectCamera(false)}
-            className="pointer-events-auto inline-flex items-center gap-1.5 rounded-md border border-emerald-400/55 bg-emerald-950/80 px-2.5 py-1 text-[10px] font-bold text-emerald-200 shadow-lg backdrop-blur-sm transition hover:bg-emerald-900"
-          >
-            <KadiCameraIcon className="h-3.5 w-3.5" />
-            Orbit Active · Lock
-          </button>
-        )}
-
-        {/* Clean Borderless Cinematic Callout Typography */}
-        <AnimatePresence>
-          {callout && (
-            <motion.div
-              key={callout.id}
-              initial={prefs.reducedMotion ? false : { opacity: 0, scale: 0.92, y: -6 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={prefs.reducedMotion ? undefined : { opacity: 0, scale: 0.96, y: -8 }}
-              className="flex max-w-[90vw] flex-col items-center text-center drop-shadow-[0_3px_10px_rgba(0,0,0,0.98)]"
-            >
-              <span
-                className={[
-                  "text-sm font-black tracking-[0.16em] uppercase md:text-base",
-                  callout.tone === "crimson"
-                    ? "text-rose-400"
-                    : callout.tone === "cyan"
-                      ? "text-sky-300"
-                      : callout.tone === "emerald"
-                        ? "text-emerald-300"
-                        : "text-[#F5D68E]"
-                ].join(" ")}
-              >
-                {callout.title}
-              </span>
-              {callout.subtitle && (
-                <span className="text-[11px] font-semibold text-white/90">
-                  {callout.subtitle}
-                </span>
-              )}
-            </motion.div>
-          )}
-        </AnimatePresence>
-
-        {showDirectionDebug && (
-          <DirectionDiagnosticHud
-            players={rotatedPlayers}
-            currentPlayerId={publicView.currentPlayerId}
-            direction={publicView.direction}
-          />
-        )}
-
-        <SuitRequestPicker
-          open={canLocalChooseSuit}
-          allowRankRequest={allowRankRequest}
-          draftSuit={draftRequestSuit}
-          requestableHandCards={requestableHandCards}
-          reducedMotion={prefs.reducedMotion}
-          onSelectDraftSuit={setDraftRequestSuit}
-          onSubmitRequest={handleChooseSuit}
-        />
-
-        {/* Floating Live Reaction Stream (Borderless text + emoji) */}
-        <div className="pointer-events-none absolute right-[max(0.75rem,env(safe-area-inset-right))] bottom-1 flex flex-col items-end gap-1 md:right-5">
-          <AnimatePresence>
-            {reactions.map((r) => (
-              <motion.div
-                key={r.id}
-                initial={prefs.reducedMotion ? false : { opacity: 0, y: 14, scale: 0.8 }}
-                animate={{ opacity: 1, y: 0, scale: 1 }}
-                exit={prefs.reducedMotion ? undefined : { opacity: 0, y: -20, scale: 1.08 }}
-                className="flex items-center gap-1.5 drop-shadow-[0_2px_6px_rgba(0,0,0,0.95)]"
-              >
-                <span className="text-[10px] font-extrabold text-neutral-200">
-                  {r.playerName}
-                </span>
-                <span className="text-xl leading-none">{r.emoji}</span>
-              </motion.div>
-            ))}
-          </AnimatePresence>
-        </div>
-      </div>
+      {/* Shared Center Stage Overlays (Feed, Low-FPS, Orientation, Orbit Lock, Callouts, Suit Picker, Reactions) */}
+      <ArenaCenterOverlays
+        isIntroPlaying={false}
+        isCompactLandscape={viewport.isCompactLandscape}
+        isUltraCompactLandscape={viewport.isUltraCompactLandscape}
+        reducedMotion={prefs.reducedMotion}
+        showActivityFeed={prefs.showActivityFeed}
+        activityEntries={presentation.activityEntries}
+        publicView={publicView}
+        players={rotatedPlayers}
+        pendingBombCount={pendingBombCount}
+        use3DRenderer={stage.use3DRenderer}
+        highQuality={prefs.highQuality}
+        showLowFpsPrompt={stage.showLowFpsPrompt}
+        needsManualRotate={orientation.needsManualRotate}
+        targetOrientation={orientation.targetOrientation}
+        inspectCamera={stage.inspectCamera}
+        showDirectionDebug={showDirectionDebug}
+        callout={presentation.callout}
+        canLocalChooseSuit={canLocalChooseSuit && isConnected}
+        allowRankRequest={allowRankRequest}
+        draftRequestSuit={draftRequestSuit}
+        requestableHandCards={requestableHandCards}
+        reactions={presentation.reactions}
+        onEnableLowFx={() => {
+          updatePrefs({ highQuality: false });
+          stage.dismissLowFpsPrompt();
+          presentation.showCallout({
+            id: `low-fx-${Date.now()}`,
+            title: "LOW-FX ENABLED",
+            subtitle: "Switch back to High anytime in Settings",
+            tone: "cyan",
+            createdAtMs: performance.now()
+          });
+        }}
+        onDismissLowFps={stage.dismissLowFpsPrompt}
+        onSwitchOrientationAuto={() =>
+          void orientation.applyOrientationPreference("AUTO")
+        }
+        onDismissRotatePrompt={orientation.dismissRotatePrompt}
+        onLockCamera={stage.lockInspectCamera}
+        onSelectDraftSuit={setDraftRequestSuit}
+        onSubmitSuitRequest={handleChooseSuit}
+      />
 
       <ArenaBottomConsole
         isIntroPlaying={false}
         reducedMotion={prefs.reducedMotion}
         localPlayer={localPlayer}
-        isLocalTurn={isLocalTurn}
-        canLocalChooseSuit={canLocalChooseSuit}
+        isLocalTurn={isLocalTurn && isConnected}
+        canLocalChooseSuit={canLocalChooseSuit && isConnected}
         canLocalDeclareNow={canLocalDeclareNow}
         remainingHandQualifiesKadi={remainingHandQualifiesKadi}
-        declareKadiOnPlay={declareKadiOnPlay}
+        declareKadiOnPlay={declareKadiOnPlay && remainingHandQualifiesKadi}
         pendingBombCount={pendingBombCount}
         activeCardRequest={publicView.activeCardRequest}
         sortedLocalHand={sortedLocalHand}
@@ -1145,13 +1016,13 @@ export function OnlineKadiArena({
         onToggleDeclareKadiOnPlay={() => setDeclareKadiOnPlay((v) => !v)}
         onDraw={handleDrawCard}
         onPlaySelected={handlePlaySelected}
-        onClearSelection={() => setRawSelectedCardIds([])}
+        onClearSelection={handleClearSelection}
         onCycleHandSort={handleCycleHandSort}
         onSendReaction={handleSendReaction}
         onToggleCard={handleToggleCard}
       />
 
-      {/* Safe Exit / Step-Away Confirmation Modal */}
+      {/* Safe Exit / Step-Away Confirmation Modal (Zero compositor backdrop-blur tax) */}
       <AnimatePresence>
         {showExitConfirm && (
           <motion.div
@@ -1162,14 +1033,14 @@ export function OnlineKadiArena({
             animate={{ opacity: 1 }}
             exit={prefs.reducedMotion ? undefined : { opacity: 0 }}
             onClick={() => setShowExitConfirm(false)}
-            className="pointer-events-auto fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+            className="pointer-events-auto fixed inset-0 z-50 flex items-center justify-center bg-black/78 p-4"
           >
             <motion.div
-              initial={prefs.reducedMotion ? false : { scale: 0.94, y: 12 }}
+              initial={prefs.reducedMotion ? false : { scale: 0.96, y: 10 }}
               animate={{ scale: 1, y: 0 }}
-              exit={prefs.reducedMotion ? undefined : { scale: 0.96, y: 8 }}
+              exit={prefs.reducedMotion ? undefined : { scale: 0.97, y: 6 }}
               onClick={(e) => e.stopPropagation()}
-              className="flex w-full max-w-sm flex-col gap-4 rounded-xl border border-rose-500/45 bg-gradient-to-b from-[#161B23] to-[#0B0E14] p-6 text-center text-xs shadow-2xl"
+              className="flex w-full max-w-sm flex-col gap-4 rounded-xl border border-rose-500/45 border-t-2 border-t-rose-400 bg-[#0B0E14] p-6 text-center text-xs shadow-2xl"
             >
               <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-lg border border-rose-400/45 bg-rose-500/15 text-rose-300">
                 <KadiExitIcon className="h-6 w-6" />
@@ -1223,7 +1094,7 @@ export function OnlineKadiArena({
                 <button
                   type="button"
                   onClick={() => setShowExitConfirm(false)}
-                  className="w-full rounded-lg border border-white/15 bg-black/45 py-2.5 font-bold text-neutral-200 transition hover:border-[#E6C987] hover:text-white"
+                  className="w-full rounded-lg border border-white/15 bg-white/5 py-2.5 font-bold text-neutral-200 transition hover:border-[#E6C987] hover:text-white"
                 >
                   Stay at Table
                 </button>

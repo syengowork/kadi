@@ -53,6 +53,8 @@ export interface PlayerState {
   readonly isConnected: boolean;
   readonly isCardless: boolean;
   readonly hasDeclaredKadi: boolean;
+  /** True once the player has played or drawn at least once in the current round. */
+  readonly hasTakenTurn: boolean;
 }
 
 export interface InternalGameState {
@@ -89,6 +91,8 @@ export interface PublicPlayerView {
   readonly isConnected: boolean;
   readonly isCardless: boolean;
   readonly hasDeclaredKadi: boolean;
+  /** True once the player has played or drawn at least once in the current round. */
+  readonly hasTakenTurn: boolean;
 }
 
 export interface PublicGameView {

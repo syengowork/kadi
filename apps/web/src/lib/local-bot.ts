@@ -4,6 +4,7 @@ import {
   type RequestableRank,
   type Suit,
   SUITS,
+  type WinBlockedReason,
   canArrangeAsWinningSequence,
   canPlayerDeclareKadiNow,
   findWinningArrangement,
@@ -33,7 +34,6 @@ function pickBestSuitAndRankForHand(
     return { suit: "SPADES", rank: null };
   }
 
-  // If Double Request is available and the bot holds a requestable finishing/plain card, lock it!
   if (allowRankRequest) {
     const winningPlain = player.hand.find(
       (c) => isPlainCard(c) && isRequestableRank(c.rank)
@@ -130,7 +130,7 @@ export function computeLocalBotAction(state: InternalGameState): GameAction | nu
     };
   }
 
-  // 3. Immediate winning move if already declared Kadi
+  // 3. Immediate winning move if already declared Kadi and no win gate blocks finishing
   if (current.hasDeclaredKadi) {
     const arrangement = findWinningArrangement(current.hand, state.rules);
     if (arrangement !== null) {
@@ -149,7 +149,13 @@ export function computeLocalBotAction(state: InternalGameState): GameAction | nu
   }
 
   // 4. Generate & tactically score candidate sequences
-  const candidates: Array<{ cardIds: string[]; score: number; declareKadi: boolean }> = [];
+  const candidates: Array<{
+    cardIds: string[];
+    score: number;
+    declareKadi: boolean;
+    winBlockedReason: WinBlockedReason | null;
+    emptiesHand: boolean;
+  }> = [];
   const seenKeys = new Set<string>();
 
   const evaluateCandidate = (cardIds: string[], bonus: number) => {
@@ -167,12 +173,15 @@ export function computeLocalBotAction(state: InternalGameState): GameAction | nu
       bombRedirect,
       isRequestCounter,
       isJokerRequestDefense,
-      wouldWin
+      wouldWin,
+      winBlockedReason
     } = res.move;
 
     let score = bonus + cardIds.length * 10;
-    if (remainingHand.length === 0 && !wouldWin) {
-      score -= 42;
+    if (wouldWin) {
+      score += 250;
+    } else if (remainingHand.length === 0) {
+      score -= winBlockedReason !== null ? 65 : 42;
     }
     if (sequence.kind === "QUESTION_ANSWERED") score += 30;
     if (sequence.kind === "BOMB" && !isJokerRequestDefense) score += 22;
@@ -189,19 +198,22 @@ export function computeLocalBotAction(state: InternalGameState): GameAction | nu
       canArrangeAsWinningSequence(remainingHand, state.rules);
 
     if (canKadiAfter) {
-      // Huge bonus for A♠ + Kadi finisher lock!
       score += sequence.kind === "ACE" && sequence.acePower >= 2 ? 75 : 48;
     }
 
-    candidates.push({ cardIds, score, declareKadi: canKadiAfter });
+    candidates.push({
+      cardIds,
+      score,
+      declareKadi: canKadiAfter,
+      winBlockedReason,
+      emptiesHand: remainingHand.length === 0
+    });
   };
 
-  // Single cards
   for (const card of current.hand) {
     evaluateCandidate([card.id], 0);
   }
 
-  // Same-rank sets (plains, jumps, kickbacks, same-rank bombs, multi-Ace combos)
   const byRank = new Map<string, string[]>();
   for (const card of current.hand) {
     const list = byRank.get(card.rank) ?? [];
@@ -217,7 +229,6 @@ export function computeLocalBotAction(state: InternalGameState): GameAction | nu
     }
   }
 
-  // Multi-Ace combos (2A and 3A subsets for countering locks or double requests)
   const aces = current.hand.filter(isAceCard);
   if (state.rules.allowMultiAceCombos && aces.length >= 2) {
     evaluateCandidate(aces.slice(0, 2).map((c) => c.id), 14);
@@ -226,7 +237,6 @@ export function computeLocalBotAction(state: InternalGameState): GameAction | nu
     }
   }
 
-  // Mixed Bomb ni Bomb single-turn combos (e.g. 2♥ + 3♠ + Joker)
   if (state.rules.bombStacking === "CROSS_STACK") {
     const bombs = current.hand.filter(isBombCard);
     if (bombs.length >= 2) {
@@ -238,7 +248,6 @@ export function computeLocalBotAction(state: InternalGameState): GameAction | nu
     }
   }
 
-  // Question + matching Plain answer combos (including Free Mixed Q/8 chains)
   const questions = current.hand.filter(isQuestionCard);
   const plains = current.hand.filter(isPlainCard);
   for (const q of questions) {
@@ -263,6 +272,25 @@ export function computeLocalBotAction(state: InternalGameState): GameAction | nu
   if (candidates.length > 0) {
     candidates.sort((a, b) => b.score - a.score);
     const best = candidates[0]!;
+
+    // If the only legal play would dump a Kadi hand into cardless while a win gate is active,
+    // prefer drawing 1 card when cards exist so the bot stays active on its next turn.
+    const canDrawSafely =
+      state.drawPile.length + Math.max(0, state.discardPile.length - 1) > 0;
+    if (
+      state.phase === "PLAYING" &&
+      best.emptiesHand &&
+      best.winBlockedReason !== null &&
+      canDrawSafely
+    ) {
+      return {
+        type: "DRAW_CARD",
+        actionId: nextBotActionId("draw-wait-win-gate"),
+        expectedRevision: state.revision,
+        playerId: current.id
+      };
+    }
+
     return {
       type: "PLAY_CARDS",
       actionId: nextBotActionId("play"),

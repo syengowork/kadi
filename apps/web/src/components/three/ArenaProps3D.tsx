@@ -37,6 +37,62 @@ const TOTEM_MESH_BY_SUIT: Readonly<Record<Suit, string>> = {
   SPADES: "TotemSpades"
 };
 
+const SHOCKWAVE_VERTEX = /* glsl */ `
+  varying vec2 vUv;
+  void main() {
+    vUv = uv;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`;
+
+const SHOCKWAVE_FRAGMENT = /* glsl */ `
+  uniform vec3 uColor;
+  uniform float uProgress;
+
+  varying vec2 vUv;
+
+  void main() {
+    vec2 centered = (vUv - 0.5) * 2.0;
+    float r = length(centered);
+    if (r > 1.0) discard;
+
+    // Silky leading energy ring + soft trailing inner wash, feathered cleanly before outer edge
+    float ringPos = mix(0.14, 0.92, uProgress);
+    float ring = exp(-pow((r - ringPos) * 14.0, 2.0));
+    float innerWash = smoothstep(ringPos, ringPos - 0.34, r) * smoothstep(0.0, 0.35, r) * 0.24;
+    float edgeFade = 1.0 - smoothstep(0.84, 1.0, r);
+    float timeFade = pow(1.0 - uProgress, 1.35);
+
+    float alpha = (ring * 0.72 + innerWash) * edgeFade * timeFade;
+    if (alpha < 0.004) discard;
+
+    vec3 col = uColor * (1.1 + ring * 0.45);
+    gl_FragColor = vec4(col, alpha);
+  }
+`;
+
+function createSoftRadialGlowTexture(
+  innerColor: string,
+  midColor: string,
+  outerColor: string
+): THREE.CanvasTexture {
+  const canvas = document.createElement("canvas");
+  canvas.width = 128;
+  canvas.height = 128;
+  const ctx = canvas.getContext("2d");
+  if (ctx) {
+    const grad = ctx.createRadialGradient(64, 64, 2, 64, 64, 62);
+    grad.addColorStop(0.0, innerColor);
+    grad.addColorStop(0.38, midColor);
+    grad.addColorStop(1.0, outerColor);
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 128, 128);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
 interface SharedCardBackAsset {
   readonly primitives: readonly {
     readonly key: string;
@@ -77,13 +133,13 @@ function useSharedCardBackAsset(): SharedCardBackAsset {
     return {
       backMaterial: new THREE.MeshStandardMaterial({
         map: backTexture,
-        roughness: 0.36,
-        metalness: 0.16
+        roughness: 0.3,
+        metalness: 0.14
       }),
       edgeMaterial: new THREE.MeshStandardMaterial({
-        color: new THREE.Color("#C49A52"),
-        roughness: 0.28,
-        metalness: 0.9
+        color: new THREE.Color("#DFB96E"),
+        roughness: 0.22,
+        metalness: 0.88
       })
     };
   }, [backTexture]);
@@ -137,7 +193,6 @@ export function ArenaFovZoomController({
     let desiredZ = BASE_CAM_Z;
 
     if (isPortrait) {
-      // Portrait phone: guarantee full horizontal framing of the octagonal table & side characters
       const minHorizontalRad = THREE.MathUtils.degToRad(41);
       const minVerticalRad = 2 * Math.atan(Math.tan(minHorizontalRad / 2) / aspect);
       const portraitBaseFov = Math.min(72, THREE.MathUtils.radToDeg(minVerticalRad));
@@ -145,13 +200,11 @@ export function ArenaFovZoomController({
       desiredY = 0.61;
       desiredZ = 0.75;
     } else if (isCompactLandscape) {
-      // Widescreen mobile landscape (e.g. 844x390 / 915x412): keep table, characters & hologram tall and crisp
       const wideBoost = aspect > 1.95 ? 4 : 2;
       effectiveFov = THREE.MathUtils.clamp(targetFov + wideBoost, 26, 60);
       desiredY = 0.5;
       desiredZ = 0.65;
     } else if (aspect < 1.25) {
-      // Narrow tablet / split-screen
       const minHorizontalRad = THREE.MathUtils.degToRad(40);
       const minVerticalRad = 2 * Math.atan(Math.tan(minHorizontalRad / 2) / aspect);
       const tabletBaseFov = Math.min(60, THREE.MathUtils.radToDeg(minVerticalRad));
@@ -172,7 +225,6 @@ export function ArenaFovZoomController({
       needsMatrixUpdate = true;
     }
 
-    // Yield camera position while user orbits freely in Inspect mode; smoothly recenter when locked
     if (!inspectCamera) {
       if (Math.abs(cam.position.x) > 0.001) {
         cam.position.x += (0 - cam.position.x) * alpha;
@@ -249,7 +301,7 @@ export function ArenaShakeGroup({
 }
 
 // ---------------------------------------------------------------------------
-// 3. Sculpted 3D Bomb Core (Zero dynamic pointLight -> zero shader recompile stalls)
+// 3. Sculpted 3D Bomb Core with Zero-Cost Fake-Bloom Aura & Felt Pool
 // ---------------------------------------------------------------------------
 function BombCore3D({
   pendingBomb,
@@ -262,6 +314,24 @@ function BombCore3D({
   const rootRef = useRef<THREE.Group | null>(null);
   const haloRef = useRef<THREE.Object3D | null>(null);
   const coreMatRef = useRef<THREE.MeshStandardMaterial | null>(null);
+  const auraSpriteMatRef = useRef<THREE.SpriteMaterial | null>(null);
+  const feltPoolMatRef = useRef<THREE.MeshBasicMaterial | null>(null);
+
+  const glowTexture = useMemo(
+    () =>
+      createSoftRadialGlowTexture(
+        "rgba(255, 198, 128, 0.92)",
+        "rgba(255, 68, 96, 0.42)",
+        "rgba(255, 59, 107, 0)"
+      ),
+    []
+  );
+
+  useEffect(() => {
+    return () => {
+      glowTexture.dispose();
+    };
+  }, [glowTexture]);
 
   const bombGroup = useMemo(() => {
     const group = new THREE.Group();
@@ -276,21 +346,41 @@ function BombCore3D({
 
   useEffect(() => {
     const coreMat = new THREE.MeshStandardMaterial({
-      color: new THREE.Color("#FF3B6B"),
-      emissive: new THREE.Color("#FF4824"),
-      emissiveIntensity: 2.3,
+      color: new THREE.Color("#FF5C77"),
+      emissive: new THREE.Color("#FF5A2A"),
+      emissiveIntensity: 2.1,
       toneMapped: false,
-      roughness: 0.18,
-      metalness: 0.25
+      roughness: 0.16,
+      metalness: 0.22
     });
+    // Sleek metallic gunmetal-bronze cage (reads cleanly instead of flat black lines)
+    const cageMat = new THREE.MeshStandardMaterial({
+      color: new THREE.Color("#363E4F"),
+      emissive: new THREE.Color("#38151D"),
+      emissiveIntensity: 0.35,
+      roughness: 0.26,
+      metalness: 0.86
+    });
+    const haloMat = new THREE.MeshStandardMaterial({
+      color: new THREE.Color("#F2D28B"),
+      emissive: new THREE.Color("#E8A83C"),
+      emissiveIntensity: 0.85,
+      roughness: 0.2,
+      metalness: 0.92
+    });
+
     coreMatRef.current = coreMat;
 
     bombGroup.traverse((child) => {
       if (child.name === "BombHaloRing") {
         haloRef.current = child;
-      }
-      if (child instanceof THREE.Mesh && child.name === "BombCore") {
+        if (child instanceof THREE.Mesh) {
+          child.material = haloMat;
+        }
+      } else if (child instanceof THREE.Mesh && child.name === "BombCore") {
         child.material = coreMat;
+      } else if (child instanceof THREE.Mesh && child.name === "BombCage") {
+        child.material = cageMat;
       }
     });
 
@@ -298,41 +388,78 @@ function BombCore3D({
       coreMatRef.current = null;
       haloRef.current = null;
       coreMat.dispose();
+      cageMat.dispose();
+      haloMat.dispose();
     };
   }, [bombGroup]);
 
   useFrame((state, delta) => {
     const t = state.clock.elapsedTime;
     const clamped = Math.min(delta, 0.05);
-    const scaleBoost = 1 + Math.min(0.65, (pendingBomb.drawCount - 2) * 0.08);
-    const pulseSpeed = 3.5 + Math.min(7, pendingBomb.drawCount * 0.65);
+    const scaleBoost = 1 + Math.min(0.38, (pendingBomb.drawCount - 2) * 0.055);
+    const pulseSpeed = 3.4 + Math.min(6, pendingBomb.drawCount * 0.55);
+    const wave = reducedMotion ? 0.5 : (Math.sin(t * pulseSpeed) + 1) * 0.5;
 
     if (rootRef.current) {
-      const pulse = reducedMotion ? 1 : 1 + Math.sin(t * pulseSpeed) * 0.08;
-      rootRef.current.scale.setScalar(1.35 * scaleBoost * pulse);
+      const pulse = reducedMotion ? 1 : 1 + (wave - 0.5) * 0.12;
+      rootRef.current.scale.setScalar(1.14 * scaleBoost * pulse);
       rootRef.current.position.y =
-        0.058 + (reducedMotion ? 0 : Math.sin(t * 3.1) * 0.005);
+        0.055 + (reducedMotion ? 0 : Math.sin(t * 2.9) * 0.0045);
       if (!reducedMotion) {
-        rootRef.current.rotation.y += clamped * (1.2 + pendingBomb.drawCount * 0.14);
+        rootRef.current.rotation.y += clamped * (1.1 + pendingBomb.drawCount * 0.12);
       }
     }
 
     if (haloRef.current && !reducedMotion) {
-      haloRef.current.rotation.z -= clamped * 2.8;
-      haloRef.current.rotation.x += clamped * 1.4;
+      haloRef.current.rotation.z -= clamped * 2.5;
+      haloRef.current.rotation.x += clamped * 1.2;
     }
 
     if (coreMatRef.current) {
-      const glow = reducedMotion
-        ? 2.3
-        : 1.9 + ((Math.sin(t * pulseSpeed) + 1) * 0.5) * 1.8;
-      coreMatRef.current.emissiveIntensity = glow;
+      coreMatRef.current.emissiveIntensity = 1.75 + wave * 1.35;
+    }
+
+    if (auraSpriteMatRef.current) {
+      auraSpriteMatRef.current.opacity = 0.44 + wave * 0.24;
+    }
+
+    if (feltPoolMatRef.current) {
+      feltPoolMatRef.current.opacity = 0.34 + wave * 0.2;
     }
   });
 
   return (
-    <group ref={rootRef} position={[-0.015, 0.058, 0.012]}>
-      <primitive object={bombGroup} />
+    <group position={[-0.015, 0, 0.012]}>
+      {/* Grounded crimson-amber energy glow cast onto the emerald felt */}
+      <mesh position={[0, 0.0022, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+        <planeGeometry args={[0.145, 0.145]} />
+        <meshBasicMaterial
+          ref={feltPoolMatRef}
+          map={glowTexture}
+          transparent
+          opacity={0.44}
+          blending={THREE.AdditiveBlending}
+          depthWrite={false}
+          toneMapped={false}
+        />
+      </mesh>
+
+      <group ref={rootRef} position={[0, 0.055, 0]}>
+        <primitive object={bombGroup} />
+
+        {/* Soft camera-facing energy bloom aura (works identically on mobile & desktop) */}
+        <sprite scale={[0.095, 0.095, 1]}>
+          <spriteMaterial
+            ref={auraSpriteMatRef}
+            map={glowTexture}
+            transparent
+            opacity={0.56}
+            blending={THREE.AdditiveBlending}
+            depthWrite={false}
+            toneMapped={false}
+          />
+        </sprite>
+      </group>
     </group>
   );
 }
@@ -350,6 +477,22 @@ function KadiToken3D({
   const gltf = useGLTF(KADI_PROPS_MODEL_URL);
   const groupRef = useRef<THREE.Group | null>(null);
   const dropProgressRef = useRef<number>(0);
+
+  const goldPoolTexture = useMemo(
+    () =>
+      createSoftRadialGlowTexture(
+        "rgba(255, 226, 138, 0.85)",
+        "rgba(230, 180, 76, 0.35)",
+        "rgba(230, 180, 76, 0)"
+      ),
+    []
+  );
+
+  useEffect(() => {
+    return () => {
+      goldPoolTexture.dispose();
+    };
+  }, [goldPoolTexture]);
 
   const tokenGroup = useMemo(() => {
     const group = new THREE.Group();
@@ -385,8 +528,21 @@ function KadiToken3D({
   });
 
   return (
-    <group ref={groupRef} position={[position[0], 0.001, position[2]]} scale={1.15}>
-      <primitive object={tokenGroup} />
+    <group position={[position[0], 0, position[2]]}>
+      <mesh position={[0, 0.0016, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+        <planeGeometry args={[0.105, 0.105]} />
+        <meshBasicMaterial
+          map={goldPoolTexture}
+          transparent
+          opacity={0.42}
+          blending={THREE.AdditiveBlending}
+          depthWrite={false}
+          toneMapped={false}
+        />
+      </mesh>
+      <group ref={groupRef} position={[0, 0.001, 0]} scale={1.15}>
+        <primitive object={tokenGroup} />
+      </group>
     </group>
   );
 }
@@ -469,7 +625,6 @@ function SuitTotemsSelector3D({
             }}
           >
             <primitive object={obj} />
-            {/* Invisible slightly wider touch/click hitbox for comfortable mobile selection */}
             <mesh visible={false}>
               <sphereGeometry args={[0.032, 8, 8]} />
               <meshBasicMaterial transparent opacity={0} />
@@ -534,7 +689,7 @@ function OpponentSeat3D({
     const glowMat = new THREE.MeshStandardMaterial({
       color: new THREE.Color("#C49A52"),
       emissive: new THREE.Color("#C49A52"),
-      emissiveIntensity: 0.8,
+      emissiveIntensity: 0.85,
       toneMapped: false,
       roughness: 0.22
     });
@@ -562,7 +717,7 @@ function OpponentSeat3D({
           ? "#FF3B6B"
           : isCurrentTurn
             ? "#1AD196"
-            : "#6B5A38";
+            : "#7D6A43";
 
   useEffect(() => {
     targetGlowColorRef.current.set(statusColor);
@@ -584,10 +739,10 @@ function OpponentSeat3D({
     } else if (isWinner || isCurrentTurn || player.hasDeclaredKadi) {
       const wave = reducedMotion
         ? 1
-        : 0.8 + ((Math.sin(state.clock.elapsedTime * 4) + 1) * 0.5) * 1.1;
-      mat.emissiveIntensity = (isWinner ? 1.7 : 1.4) * wave;
+        : 0.85 + ((Math.sin(state.clock.elapsedTime * 4) + 1) * 0.5) * 1.05;
+      mat.emissiveIntensity = (isWinner ? 1.7 : 1.45) * wave;
     } else {
-      mat.emissiveIntensity = 0.45;
+      mat.emissiveIntensity = 0.52;
     }
   });
 
@@ -649,7 +804,7 @@ function OpponentSeat3D({
 }
 
 // ---------------------------------------------------------------------------
-// 7. Flying 3D Cards (Face-Up Plays & Pure Shared-Material Face-Down Flights)
+// 7. Flying 3D Cards & Table-Contained Feathered GLSL Shockwave Ripple
 // ---------------------------------------------------------------------------
 function CardFaceFlight3DItem({
   cue,
@@ -752,7 +907,6 @@ function CardBackFlight3DItem({
       cue.from[1] + (cue.to[1] - cue.from[1]) * ease + arcHeight,
       cue.from[2] + (cue.to[2] - cue.from[2]) * ease
     );
-    // +PI/2 on X keeps the card back (-Z) facing cleanly upward during flight
     grp.rotation.set(
       Math.PI / 2 - Math.sin(t * Math.PI) * 0.35,
       0,
@@ -773,9 +927,25 @@ function CardBackFlight3DItem({
   );
 }
 
+/**
+ * Feathered GLSL energy ripple clamped cleanly inside the emerald felt so shockwaves
+ * dissolve smoothly before reaching the brass rim, characters, or HUD.
+ */
 function ShockwaveRing3D({ cue }: { readonly cue: TableShockwaveCue }) {
   const meshRef = useRef<THREE.Mesh | null>(null);
-  const matRef = useRef<THREE.MeshBasicMaterial | null>(null);
+  const matRef = useRef<THREE.ShaderMaterial | null>(null);
+
+  // Clamp ripple diameter cleanly within the octagonal table felt
+  const clampedDiameter = Math.min(cue.maxRadius, 0.31) * 2.0;
+
+  const uniforms = useMemo(
+    () => ({
+      uColor: { value: new THREE.Color(cue.color) },
+      uProgress: { value: 0 }
+    }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    []
+  );
 
   useFrame(() => {
     const mesh = meshRef.current;
@@ -789,25 +959,26 @@ function ShockwaveRing3D({ cue }: { readonly cue: TableShockwaveCue }) {
     }
 
     mesh.visible = true;
-    const easeOut = 1 - Math.pow(1 - t, 3);
-    const scale = 0.08 + easeOut * cue.maxRadius;
-    mesh.scale.set(scale, scale, 1);
-    mat.opacity = (1 - t) * 0.85;
+    const easeOut = 1 - Math.pow(1 - t, 2.4);
+    if (mat.uniforms.uProgress) {
+      mat.uniforms.uProgress.value = easeOut;
+    }
   });
 
   return (
     <mesh
       ref={meshRef}
       visible={false}
-      position={[cue.origin[0], 0.004, cue.origin[2]]}
+      position={[cue.origin[0], 0.0032, cue.origin[2]]}
       rotation={[-Math.PI / 2, 0, 0]}
     >
-      <ringGeometry args={[0.84, 1.0, 64]} />
-      <meshBasicMaterial
+      <planeGeometry args={[clampedDiameter, clampedDiameter]} />
+      <shaderMaterial
         ref={matRef}
-        color={cue.color}
+        vertexShader={SHOCKWAVE_VERTEX}
+        fragmentShader={SHOCKWAVE_FRAGMENT}
+        uniforms={uniforms}
         transparent
-        opacity={0.8}
         blending={THREE.AdditiveBlending}
         depthWrite={false}
         toneMapped={false}

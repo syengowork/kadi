@@ -97,10 +97,12 @@ export const RulesConfigSchema = z.object({
   allowMixedQuestions: z.boolean(),
   questionChainMode: z.enum(["SAME_RANK_ONLY", "SAME_SUIT_MIXED", "FREE_MIXED"]),
   cardlessBlocksWin: z.boolean(),
+  requireAllPlayersPlayedToWin: z.boolean(),
   winCondition: z.enum(["STACK_ALLOWED", "SINGLE_CARD_ONLY"]),
   aceOfSpadesSpecial: z.boolean(),
   allowMultiAceCombos: z.boolean(),
   jokerDefendsAceRequest: z.boolean(),
+  allowAnyBombOnTopJoker: z.boolean(),
   allowBombKickback: z.boolean(),
   allowBombJump: z.boolean(),
   bombAceBlockBehavior: z.enum([

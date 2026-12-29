@@ -337,7 +337,8 @@ describe("Kadi Edge Cases: Reshuffles, Cardless Lifecycle, Stalls, Idempotency &
       cardCount: 2,
       isConnected: true,
       isCardless: false,
-      hasDeclaredKadi: false
+      hasDeclaredKadi: false,
+      hasTakenTurn: true
     });
 
     const privP1 = projectPrivateView(state, "p1");

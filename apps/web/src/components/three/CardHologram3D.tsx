@@ -1,7 +1,7 @@
 "use client";
 
 import { type Card, type Suit, isJokerCard } from "@kadi/game-engine";
-import { useFrame } from "@react-three/fiber";
+import { useFrame, useThree } from "@react-three/fiber";
 import { useEffect, useMemo, useRef } from "react";
 import * as THREE from "three";
 import {
@@ -24,8 +24,8 @@ const HOLO_CARD_VERTEX = /* glsl */ `
     vUv = uv;
     vec3 pos = position;
 
-    float glitchAmt = (1.0 - uMaterialize) * 0.014;
-    float slice = floor(uv.y * 18.0 + uTime * 24.0);
+    float glitchAmt = (1.0 - uMaterialize) * 0.011;
+    float slice = floor(uv.y * 16.0 + uTime * 22.0);
     float offset = (hash11(slice) - 0.5) * 2.0 * glitchAmt;
     pos.x += offset;
 
@@ -46,30 +46,33 @@ const HOLO_CARD_FRAGMENT = /* glsl */ `
     vec2 centered = abs(vUv - 0.5) * 2.0;
     vec2 corner = max(centered - vec2(0.84, 0.88), 0.0);
     float cornerDist = length(corner / vec2(0.16, 0.12));
-    if (cornerDist > 1.0) discard;
+    // Smooth anti-aliased rounded corners (no jagged pixel steps on mobile)
+    float cornerAlpha = 1.0 - smoothstep(0.92, 1.02, cornerDist);
+    if (cornerAlpha < 0.01) discard;
 
     // Sample shared flipY=false card texture upright on PlaneGeometry
     vec2 sampleUv = vec2(vUv.x, 1.0 - vUv.y);
     vec4 tex = texture2D(uMap, sampleUv);
 
-    float scanPhase = uReducedMotion > 0.5 ? 0.0 : uTime * 16.0;
-    float scan = sin(vUv.y * 140.0 - scanPhase) * 0.5 + 0.5;
-    float scanFactor = mix(0.92, 1.04, scan);
+    float scanPhase = uReducedMotion > 0.5 ? 0.0 : uTime * 11.0;
+    float scan = sin(vUv.y * 95.0 - scanPhase) * 0.5 + 0.5;
+    float scanFactor = mix(0.96, 1.02, scan);
 
-    float sweepPos = fract(uTime * 0.34);
+    float sweepPos = fract(uTime * 0.28);
     float sweepBand = uReducedMotion > 0.5
       ? 0.0
-      : smoothstep(0.08, 0.0, abs(vUv.y - sweepPos)) * 0.22;
+      : smoothstep(0.065, 0.0, abs(vUv.y - sweepPos)) * 0.14;
 
-    float edgeX = smoothstep(0.87, 0.99, centered.x);
-    float edgeY = smoothstep(0.90, 0.99, centered.y);
+    float edgeX = smoothstep(0.89, 0.99, centered.x);
+    float edgeY = smoothstep(0.92, 0.99, centered.y);
     float borderGlow = clamp(max(edgeX, edgeY), 0.0, 1.0);
 
-    vec3 cardRgb = tex.rgb * 1.12 * scanFactor;
-    vec3 holoTint = uColor * (0.12 + sweepBand + borderGlow * 1.35);
-    vec3 finalRgb = cardRgb + holoTint + uColor * (1.0 - uMaterialize) * 0.95;
+    // Keep card artwork crisp and richly contrasted instead of milky/over-exposed
+    vec3 cardRgb = tex.rgb * 1.02 * scanFactor;
+    vec3 holoTint = uColor * (0.06 + sweepBand + borderGlow * 0.95);
+    vec3 finalRgb = cardRgb + holoTint + uColor * (1.0 - uMaterialize) * 0.72;
 
-    float alpha = (0.86 + borderGlow * 0.14) * smoothstep(0.0, 0.85, uMaterialize);
+    float alpha = (0.9 + borderGlow * 0.1) * cornerAlpha * smoothstep(0.0, 0.85, uMaterialize);
     gl_FragColor = vec4(finalRgb, alpha);
   }
 `;
@@ -100,14 +103,14 @@ const HOLO_BEAM_FRAGMENT = /* glsl */ `
 
   void main() {
     float ndotv = abs(dot(normalize(vNormal), normalize(vViewDir)));
-    float fresnel = pow(1.0 - ndotv, 1.55);
-    float verticalFade = smoothstep(0.0, 0.16, vUv.y) * pow(1.0 - vUv.y, 1.38);
+    float fresnel = pow(1.0 - ndotv, 1.65);
+    float verticalFade = smoothstep(0.0, 0.18, vUv.y) * pow(1.0 - vUv.y, 1.48);
 
-    float phase = uReducedMotion > 0.5 ? 0.0 : uTime * 2.4;
-    float lines = 0.72 + 0.28 * sin((vUv.y * 28.0 - phase) * 6.28318);
+    float phase = uReducedMotion > 0.5 ? 0.0 : uTime * 2.0;
+    float lines = 0.78 + 0.22 * sin((vUv.y * 22.0 - phase) * 6.28318);
 
-    float alpha = verticalFade * (0.1 + fresnel * 0.3) * lines * uIntensity;
-    vec3 col = uColor * (1.08 + fresnel * 0.6);
+    float alpha = verticalFade * (0.08 + fresnel * 0.26) * lines * uIntensity;
+    vec3 col = uColor * (1.04 + fresnel * 0.45);
     gl_FragColor = vec4(col, alpha);
   }
 `;
@@ -115,7 +118,8 @@ const HOLO_BEAM_FRAGMENT = /* glsl */ `
 function createHoloBannerTexture(
   card: Card,
   activeSuit: Suit,
-  pendingBombCount: number
+  pendingBombCount: number,
+  maxAnisotropy: number
 ): THREE.CanvasTexture {
   const canvas = document.createElement("canvas");
   canvas.width = 512;
@@ -130,7 +134,7 @@ function createHoloBannerTexture(
   if (ctx) {
     ctx.clearRect(0, 0, 512, 112);
 
-    ctx.fillStyle = "rgba(11, 13, 18, 0.84)";
+    ctx.fillStyle = "rgba(11, 14, 20, 0.88)";
     ctx.beginPath();
     ctx.moveTo(24, 12);
     ctx.lineTo(488, 12);
@@ -167,7 +171,7 @@ function createHoloBannerTexture(
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
+  tex.anisotropy = Math.min(4, Math.max(1, maxAnisotropy));
   return tex;
 }
 
@@ -193,6 +197,9 @@ export function CardHologram3D({
   enabled = true,
   reducedMotion = false
 }: CardHologram3DProps) {
+  const gl = useThree((s) => s.gl);
+  const maxAnisotropy = gl.capabilities.getMaxAnisotropy();
+
   const holoFloatRef = useRef<THREE.Group | null>(null);
   const runeRingRef = useRef<THREE.Group | null>(null);
   const holoCardMatRef = useRef<THREE.ShaderMaterial | null>(null);
@@ -209,9 +216,9 @@ export function CardHologram3D({
   const bannerTexture = useMemo(
     () =>
       showMiniBanner
-        ? createHoloBannerTexture(card, activeSuit, pendingBombCount)
+        ? createHoloBannerTexture(card, activeSuit, pendingBombCount, maxAnisotropy)
         : null,
-    [card, activeSuit, pendingBombCount, showMiniBanner]
+    [card, activeSuit, pendingBombCount, showMiniBanner, maxAnisotropy]
   );
 
   useEffect(() => {
@@ -236,7 +243,7 @@ export function CardHologram3D({
     () => ({
       uColor: { value: new THREE.Color(accentHex) },
       uTime: { value: 0 },
-      uIntensity: { value: 0.78 },
+      uIntensity: { value: 0.72 },
       uReducedMotion: { value: reducedMotion ? 1 : 0 }
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -259,7 +266,7 @@ export function CardHologram3D({
     if (reducedMotion) {
       materializeRef.current = 1;
     } else if (materializeRef.current < 1) {
-      materializeRef.current = Math.min(1, materializeRef.current + clampedDelta * 3.6);
+      materializeRef.current = Math.min(1, materializeRef.current + clampedDelta * 3.8);
     }
 
     targetColorRef.current.set(accentHex);
@@ -283,17 +290,17 @@ export function CardHologram3D({
         (u.uColor.value as THREE.Color).lerp(targetColorRef.current, clampedDelta * 8);
       }
       if (u.uTime) u.uTime.value = elapsed;
-      if (u.uIntensity) u.uIntensity.value = pendingBombCount > 0 ? 1.1 : 0.75;
+      if (u.uIntensity) u.uIntensity.value = pendingBombCount > 0 ? 0.96 : 0.68;
       if (u.uReducedMotion) u.uReducedMotion.value = reducedMotion ? 1 : 0;
     }
 
     if (holoFloatRef.current) {
-      const bob = reducedMotion ? 0 : Math.sin(elapsed * 2.1) * 0.0035;
-      holoFloatRef.current.position.y = 0.122 + bob;
+      const bob = reducedMotion ? 0 : Math.sin(elapsed * 2.1) * 0.003;
+      holoFloatRef.current.position.y = 0.114 + bob;
     }
 
     if (runeRingRef.current && !reducedMotion) {
-      runeRingRef.current.rotation.y += clampedDelta * (pendingBombCount > 0 ? 0.9 : 0.28);
+      runeRingRef.current.rotation.y += clampedDelta * (pendingBombCount > 0 ? 0.85 : 0.26);
     }
   });
 
@@ -309,7 +316,18 @@ export function CardHologram3D({
           <meshBasicMaterial
             color={accentHex}
             transparent
-            opacity={0.46}
+            opacity={0.44}
+            blending={THREE.AdditiveBlending}
+            depthWrite={false}
+            toneMapped={false}
+          />
+        </mesh>
+        <mesh rotation={[-Math.PI / 2, 0, 0]}>
+          <ringGeometry args={[0.075, 0.077, 48]} />
+          <meshBasicMaterial
+            color="#E6C987"
+            transparent
+            opacity={0.28}
             blending={THREE.AdditiveBlending}
             depthWrite={false}
             toneMapped={false}
@@ -323,11 +341,11 @@ export function CardHologram3D({
               position={[Math.cos(ang) * 0.096, 0.0005, Math.sin(ang) * 0.096]}
               rotation={[-Math.PI / 2, 0, ang]}
             >
-              <circleGeometry args={[0.0055, 4]} />
+              <circleGeometry args={[0.0052, 4]} />
               <meshBasicMaterial
                 color={accentHex}
                 transparent
-                opacity={0.85}
+                opacity={0.82}
                 blending={THREE.AdditiveBlending}
                 depthWrite={false}
                 toneMapped={false}
@@ -337,8 +355,8 @@ export function CardHologram3D({
         })}
       </group>
 
-      <mesh position={[0, 0.062, -0.02]} rotation={[0.16, 0, 0]}>
-        <cylinderGeometry args={[0.078, 0.054, 0.112, 36, 1, true]} />
+      <mesh position={[0, 0.058, -0.02]} rotation={[0.16, 0, 0]}>
+        <cylinderGeometry args={[0.074, 0.052, 0.106, 36, 1, true]} />
         <shaderMaterial
           ref={beamMatRef}
           vertexShader={HOLO_BEAM_VERTEX}
@@ -354,11 +372,11 @@ export function CardHologram3D({
 
       <group
         ref={holoFloatRef}
-        position={[0, 0.122, -0.044]}
+        position={[0, 0.114, -0.044]}
         rotation={[-0.38, 0, 0]}
       >
         <mesh>
-          <planeGeometry args={[0.088, 0.123]} />
+          <planeGeometry args={[0.084, 0.117]} />
           <shaderMaterial
             ref={holoCardMatRef}
             vertexShader={HOLO_CARD_VERTEX}
@@ -372,11 +390,11 @@ export function CardHologram3D({
         </mesh>
 
         <mesh position={[0, 0, -0.002]}>
-          <planeGeometry args={[0.096, 0.131]} />
+          <planeGeometry args={[0.091, 0.124]} />
           <meshBasicMaterial
             color={accentHex}
             transparent
-            opacity={0.13}
+            opacity={0.1}
             blending={THREE.AdditiveBlending}
             depthWrite={false}
             toneMapped={false}
@@ -384,8 +402,8 @@ export function CardHologram3D({
         </mesh>
 
         {bannerTexture && (
-          <mesh position={[0, 0.084, 0.006]}>
-            <planeGeometry args={[0.15, 0.032]} />
+          <mesh position={[0, 0.08, 0.006]}>
+            <planeGeometry args={[0.145, 0.031]} />
             <meshBasicMaterial
               map={bannerTexture}
               transparent

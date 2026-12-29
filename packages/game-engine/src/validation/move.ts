@@ -20,6 +20,8 @@ import {
 
 export type BombRedirectKind = "KICKBACK" | "SELF_JUMP";
 
+export type WinBlockedReason = "CARDLESS_PLAYER" | "UNPLAYED_PLAYER";
+
 export interface ValidatedMove {
   readonly sequence: ValidatedSequence;
   readonly playedCards: readonly Card[];
@@ -29,6 +31,8 @@ export interface ValidatedMove {
   readonly isRequestCounter: boolean;
   readonly isJokerRequestDefense: boolean;
   readonly wouldWin: boolean;
+  /** Non-null when an otherwise valid Kadi finish is blocked into going cardless. */
+  readonly winBlockedReason: WinBlockedReason | null;
 }
 
 export type MoveValidationResult =
@@ -67,6 +71,39 @@ export function isBlockedByOtherCardlessPlayer(
   return state.players.some(
     (player) => player.id !== actingPlayerId && player.isCardless
   );
+}
+
+/**
+ * Returns true if any other player at the table has not yet played or drawn
+ * at least once in this round (e.g. skipped by Jump or bypassed by Kickback).
+ */
+export function isBlockedByUnplayedPlayer(
+  state: InternalGameState,
+  actingPlayerId: string
+): boolean {
+  if (!state.rules.requireAllPlayersPlayedToWin) {
+    return false;
+  }
+  return state.players.some(
+    (player) => player.id !== actingPlayerId && !player.hasTakenTurn
+  );
+}
+
+/**
+ * Resolves whether a table-level win gate currently prevents `actingPlayerId`
+ * from winning the round (allowing them to play out and go cardless, or draw).
+ */
+export function getWinBlockReason(
+  state: InternalGameState,
+  actingPlayerId: string
+): WinBlockedReason | null {
+  if (isBlockedByOtherCardlessPlayer(state, actingPlayerId)) {
+    return "CARDLESS_PLAYER";
+  }
+  if (isBlockedByUnplayedPlayer(state, actingPlayerId)) {
+    return "UNPLAYED_PLAYER";
+  }
+  return null;
 }
 
 /**
@@ -109,14 +146,24 @@ export function canCardMatchTable(card: Card, state: InternalGameState): boolean
     return true;
   }
 
-  // 3. Open Joker color (after a 2-Joker defense nullifies a Double Request)
+  const topDiscard = getTopDiscard(state);
+
+  // 3. Nairobi Street ("Bomb ni Bomb"): when a Joker is on top of the discard pile,
+  //    any bomb card (2, 3, or Joker of any suit/color) can be played on it.
+  if (
+    state.rules.allowAnyBombOnTopJoker &&
+    isJokerCard(topDiscard) &&
+    isBombCard(card)
+  ) {
+    return true;
+  }
+
+  // 4. Open Joker color (after a 2-Joker defense nullifies a Double Request)
   if (state.openColor !== null) {
     return doesCardMatchColor(card, state.openColor);
   }
 
-  const topDiscard = getTopDiscard(state);
-
-  // 4. Free Mixed Question mode: any Q or 8 can open on an unanswered Q or 8
+  // 5. Free Mixed Question mode: any Q or 8 can open on an unanswered Q or 8
   if (
     state.rules.questionChainMode === "FREE_MIXED" &&
     isQuestionCard(topDiscard) &&
@@ -125,7 +172,7 @@ export function canCardMatchTable(card: Card, state: InternalGameState): boolean
     return true;
   }
 
-  // 5. Standard suit/color or rank match
+  // 6. Standard suit/color or rank match
   return (
     doesCardMatchSuit(card, state.activeSuit) ||
     doesCardMatchRank(card, topDiscard)
@@ -233,9 +280,15 @@ export function validatePlayMove(
     if (sequence.kind === "ACE") {
       isBombBlock = true;
     } else if (sequence.kind === "BOMB") {
+      const canStackOnTopJoker =
+        state.rules.allowAnyBombOnTopJoker &&
+        state.pendingBomb.lastRank === "JOKER" &&
+        isBombCard(firstCard);
+
       if (
         !isBombCard(firstCard) ||
-        !canStackBombRank(state.pendingBomb.lastRank, firstCard.rank, state.rules)
+        (!canStackOnTopJoker &&
+          !canStackBombRank(state.pendingBomb.lastRank, firstCard.rank, state.rules))
       ) {
         return {
           ok: false,
@@ -248,7 +301,8 @@ export function validatePlayMove(
         return {
           ok: false,
           code: "MUST_RESPOND_TO_BOMB",
-          message: "Under Same-Rank bomb rules, a Kickback (K) must match the active bomb's suit/color."
+          message:
+            "Under Same-Rank bomb rules, a Kickback (K) must match the active bomb's suit/color."
         };
       }
       bombRedirect = "KICKBACK";
@@ -257,7 +311,8 @@ export function validatePlayMove(
         return {
           ok: false,
           code: "MUST_RESPOND_TO_BOMB",
-          message: "Under Same-Rank bomb rules, a Self-Jump (J) must match the active bomb's suit/color."
+          message:
+            "Under Same-Rank bomb rules, a Self-Jump (J) must match the active bomb's suit/color."
         };
       }
       bombRedirect = "SELF_JUMP";
@@ -288,13 +343,20 @@ export function validatePlayMove(
     }
   } else {
     if (!canCardMatchTable(firstCard, state)) {
+      const topIsJokerWithOpenBombs =
+        state.rules.allowAnyBombOnTopJoker && isJokerCard(getTopDiscard(state));
+
       return {
         ok: false,
         code: "TABLE_MISMATCH",
         message:
           state.openColor !== null
-            ? `Table is open to ${state.openColor} cards or an Ace.`
-            : "The first card does not match the active suit or top discard rank."
+            ? topIsJokerWithOpenBombs
+              ? `Table is open to ${state.openColor} cards, any Bomb (2, 3, Joker), or an Ace.`
+              : `Table is open to ${state.openColor} cards or an Ace.`
+            : topIsJokerWithOpenBombs
+              ? "Top card is a Joker — match the active suit, play any Bomb (2, 3, Joker), or play an Ace."
+              : "The first card does not match the active suit or top discard rank."
       };
     }
   }
@@ -302,12 +364,15 @@ export function validatePlayMove(
   const remainingHand = player.hand.filter((card) => !playedIdSet.has(card.id));
   const obeysWinStackRule =
     state.rules.winCondition === "STACK_ALLOWED" || playedCards.length === 1;
-  const wouldWin =
+  const qualifiesForFinish =
     remainingHand.length === 0 &&
     player.hasDeclaredKadi &&
     isFinishingSequence(sequence) &&
-    obeysWinStackRule &&
-    !isBlockedByOtherCardlessPlayer(state, player.id);
+    obeysWinStackRule;
+  const winBlockedReason = qualifiesForFinish
+    ? getWinBlockReason(state, player.id)
+    : null;
+  const wouldWin = qualifiesForFinish && winBlockedReason === null;
 
   return {
     ok: true,
@@ -319,7 +384,8 @@ export function validatePlayMove(
       bombRedirect,
       isRequestCounter,
       isJokerRequestDefense,
-      wouldWin
+      wouldWin,
+      winBlockedReason
     }
   };
 }
@@ -370,10 +436,19 @@ export function validateWinningMove(
         message: "You must declare Niko Kadi before your winning turn."
       };
     }
+    if (result.move.winBlockedReason === "UNPLAYED_PLAYER") {
+      return {
+        ok: false,
+        code: "INVALID_SEQUENCE",
+        message:
+          "Cannot win until every player has played or drawn at least once — you may play out and go cardless, or draw."
+      };
+    }
     return {
       ok: false,
       code: "INVALID_SEQUENCE",
-      message: "Cannot win while another player is cardless under current house rules."
+      message:
+        "Cannot win while another player is cardless — you may play out and go cardless, or draw."
     };
   }
 

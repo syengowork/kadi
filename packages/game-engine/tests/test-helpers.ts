@@ -31,6 +31,8 @@ export interface FixturePlayerInput {
   readonly isConnected?: boolean;
   readonly isCardless?: boolean;
   readonly hasDeclaredKadi?: boolean;
+  /** Defaults to `true` in synthetic mid-game fixtures; pass `false` to test unplayed seats. */
+  readonly hasTakenTurn?: boolean;
 }
 
 export interface BuildStateOptions {
@@ -99,7 +101,8 @@ export function buildState(options: BuildStateOptions): InternalGameState {
       hand,
       isConnected: input.isConnected ?? true,
       isCardless: input.isCardless ?? hand.length === 0,
-      hasDeclaredKadi: input.hasDeclaredKadi ?? false
+      hasDeclaredKadi: input.hasDeclaredKadi ?? false,
+      hasTakenTurn: input.hasTakenTurn ?? true
     };
   });
 
@@ -171,6 +174,15 @@ export function assertCoreInvariants(state: InternalGameState): void {
     expect(state.openColor).toBeNull();
     if (state.endReason === "WIN") {
       expect(state.winnerId).not.toBeNull();
+      if (state.rules.cardlessBlocksWin) {
+        const otherCardless = state.players.some(
+          (p) => p.id !== state.winnerId && p.isCardless
+        );
+        expect(otherCardless).toBe(false);
+      }
+      if (state.rules.requireAllPlayersPlayedToWin) {
+        expect(state.players.every((p) => p.hasTakenTurn)).toBe(true);
+      }
     } else {
       expect(state.winnerId).toBeNull();
     }
